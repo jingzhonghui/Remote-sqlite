@@ -20,12 +20,12 @@ jobs:
           - os: windows-latest
             name: Windows
             artifact_name: RemoteSQLite-win64
-            build_cmd: npm run electron:build:win:all
+            build_cmd: pnpm run electron:build:win:all
             artifact_pattern: '*.exe,*.zip'
           - os: ubuntu-latest
             name: Linux
             artifact_name: RemoteSQLite-linux-x64
-            build_cmd: npm run electron:build:linux
+            build_cmd: pnpm run electron:build:linux
             artifact_pattern: '*.AppImage,*.deb,*.rpm,*.tar.gz'
           # - os: macos-latest
           #   name: macOS
@@ -41,8 +41,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24.14.1'
-          cache: 'npm'
-          cache-dependency-path: package-lock.json
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Set version from tag
         run: node -e "const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));pkg.version=process.env.TAG_VERSION.replace(/^v/,'');fs.writeFileSync('package.json',JSON.stringify(pkg,null,2));console.log('Version:',pkg.version);"
@@ -50,9 +50,14 @@ jobs:
         env:
           TAG_VERSION: ${{ github.ref_name }}
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
       - name: Install dependencies
         working-directory: ./
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Build application
         working-directory: ./

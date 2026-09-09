@@ -34,21 +34,21 @@ remote-sqlite/
 ```bash
 
 # 开发模式（启动 Vite + Electron）
-npm run dev
+pnpm run dev
 
 # 仅构建 Web 部分
-npm run build
+pnpm run build
 
 # Electron 开发模式（先 build 再启动 Electron）
-npm run electron:dev
+pnpm run electron:dev
 
 # 打包 Electron 应用
-npm run electron:build
+pnpm run electron:build
 
 # 平台特定打包
-npm run electron:build:win      # Windows zip
-npm run electron:build:win:all  # Windows nsis + zip
-npm run electron:build:linux    # Linux AppImage + deb + rpm
+pnpm run electron:build:win      # Windows zip
+pnpm run electron:build:win:all  # Windows nsis + zip
+pnpm run electron:build:linux    # Linux AppImage + deb + rpm
 ```
 
 ## 关键配置

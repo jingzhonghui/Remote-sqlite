@@ -78,10 +78,7 @@
 ### 安装依赖
 
 ```bash
-# 使用 npm
-npm install
-
-# 或使用 pnpm
+# 使用 pnpm
 pnpm install
 ```
 
@@ -89,33 +86,33 @@ pnpm install
 
 ```bash
 # 启动 Vite 开发服务器
-npm run dev
+pnpm run dev
 
 # 启动 Electron 开发模式
-npm run electron:dev
+pnpm run electron:dev
 ```
 
 ### 构建
 
 ```bash
 # 构建 Web 应用
-npm run build
+pnpm run build
 
 # 打包 Electron 应用
-npm run electron:build
+pnpm run electron:build
 ```
 
 ### 打包特定平台
 
 ```bash
 # Windows (NSIS)
-npm run electron:build:win
+pnpm run electron:build:win
 
 # Linux (AppImage)
-npm run electron:build:linux:appimage
+pnpm run electron:build:linux:appimage
 
 # macOS (DMG)
-npm run electron:build:mac
+pnpm run electron:build:mac
 ```
 
 ---

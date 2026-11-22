@@ -14,7 +14,7 @@ export default {
         panel: 'var(--panel)',
         border: 'var(--border)',
         accent: 'var(--accent)',
-        accent: 'var(--accent)',
+        'accent-solid': 'var(--accent-strong)',
         accent2: 'var(--accent2)',
         text: 'var(--text)',
         'text-muted': 'var(--text-muted)',

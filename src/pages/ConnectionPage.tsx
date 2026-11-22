@@ -1,13 +1,51 @@
-import { useState } from 'react'
-import { Plus, Edit2, Trash2, Play, CheckCircle, XCircle, Loader2, Server, Key, Shield, Link, Unlink, Wifi, Circle, Database } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import {
+  Plus, Pencil, Trash2, Loader2, FolderOpen, X, Link2, Unlink,
+  Activity, Database
+} from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
+import { LOCAL_CONNECTION_ID } from '../types'
+import { basename } from '../utils/path'
 import type { SSHConfig } from '../types'
+import '../styles/connection.css'
+
+const ICON = 15
+const STROKE = 1.5
+
+type NoticeTone = 'ok' | 'error'
+interface Notice {
+  tone: NoticeTone
+  text: string
+}
+
+const EMPTY_FORM: SSHConfig = {
+  name: '',
+  host: '',
+  port: 22,
+  username: '',
+  authType: 'password',
+  password: '',
+  privateKey: '',
+  passphrase: '',
+}
+
+const AUTH_LABEL: Record<SSHConfig['authType'], string> = {
+  password: '密码',
+  privateKey: '私钥',
+  agent: 'SSH Agent',
+}
+
+const AUTH_OPTIONS: Array<{ value: SSHConfig['authType']; label: string }> = [
+  { value: 'password', label: '密码' },
+  { value: 'privateKey', label: '私钥' },
+  { value: 'agent', label: 'SSH Agent' },
+]
 
 export default function ConnectionPage() {
-  const { 
-    savedConnections, 
-    addConnection, 
-    removeConnection, 
+  const {
+    savedConnections,
+    addConnection,
+    removeConnection,
     connectionPool,
     activeConnectionId,
     addToPool,
@@ -15,642 +53,601 @@ export default function ConnectionPage() {
     setActiveConnectionId,
     currentDatabase,
     databases,
+    addDatabase,
     removeDatabase,
     setCurrentDatabase,
+    updateDatabaseTables,
   } = useAppStore()
-  
+
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [testingId, setTestingId] = useState<string | null>(null)
-  const [connectingId, setConnectingId] = useState<string | null>(null)
-  const [testResult, setTestResult] = useState<{ id: string; success: boolean; message: string } | null>(null)
-  const [connectResult, setConnectResult] = useState<{ id: string; success: boolean; message: string } | null>(null)
+  const [busy, setBusy] = useState<{ id: string; action: 'test' | 'connect' | 'disconnect' } | null>(null)
+  const [notices, setNotices] = useState<Record<string, Notice>>({})
+  const [localBusy, setLocalBusy] = useState(false)
+  const [formData, setFormData] = useState<SSHConfig>(EMPTY_FORM)
 
-  const [formData, setFormData] = useState<SSHConfig>({
-    name: '',
-    host: '',
-    port: 22,
-    username: '',
-    authType: 'password',
-    password: '',
-    privateKey: '',
-    passphrase: '',
-  })
+  const sshConnections = connectionPool.connections.filter(c => c.kind !== 'local')
+  const connectedCount = sshConnections.filter(c => c.status === 'connected').length
+  const localDatabases = databases.filter(db => db.connectionId === LOCAL_CONNECTION_ID)
 
-  // 获取连接状态
-  const getConnectionStatus = (configId: string) => {
-    const conn = connectionPool.connections.find(c => c.configId === configId)
-    return conn?.status || 'disconnected'
-  }
-  
-  // 检查连接是否已激活
-  const isConnected = (configId: string) => {
-    return connectionPool.connections.some(c => c.configId === configId && c.status === 'connected')
-  }
-  
-  // 获取连接的数据库
-  const getConnectionDatabases = (configId: string) => {
-    const conn = connectionPool.connections.find(c => c.configId === configId)
-    if (!conn) return []
-    return databases.filter(db => db.connectionId === conn.id)
+  const setNotice = (id: string, notice: Notice | null) => {
+    setNotices(prev => {
+      const next = { ...prev }
+      if (notice) next[id] = notice
+      else delete next[id]
+      return next
+    })
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
+  // 启动时校验上次打开的本地库，文件被移动或删除时给出明确提示
+  useEffect(() => {
+    const saved = useAppStore.getState().databases.filter(db => db.connectionId === LOCAL_CONNECTION_ID)
+    if (saved.length === 0) return
+    let cancelled = false
+
+    const refresh = async () => {
+      for (const db of saved) {
+        const result = await window.electronAPI.sqlite.getTables(LOCAL_CONNECTION_ID, db.path)
+        if (cancelled) return
+        if (result.success) {
+          updateDatabaseTables(
+            LOCAL_CONNECTION_ID,
+            db.path,
+            result.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined }))
+          )
+        } else {
+          setNotice('local', { tone: 'error', text: `${db.name}：${result.message ?? '无法打开'}` })
+        }
+      }
+    }
+
+    refresh()
+    return () => {
+      cancelled = true
+    }
+  }, [updateDatabaseTables])
+
+  useEffect(() => {
+    if (!showForm) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowForm(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showForm])
+
+  const openCreate = () => {
+    setFormData(EMPTY_FORM)
+    setEditingId(null)
+    setShowForm(true)
+  }
+
+  const openEdit = (conn: SSHConfig) => {
+    setFormData(conn)
+    setEditingId(conn.id ?? null)
+    setShowForm(true)
+  }
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault()
     if (editingId) {
-      const store = useAppStore.getState()
-      store.updateConnection(editingId, formData)
+      useAppStore.getState().updateConnection(editingId, formData)
     } else {
       addConnection({ ...formData, id: `conn_${Date.now()}` })
     }
     setShowForm(false)
     setEditingId(null)
-    resetForm()
-  }
-
-  const resetForm = () => {
-    setFormData({
-      name: '',
-      host: '',
-      port: 22,
-      username: '',
-      authType: 'password',
-      password: '',
-      privateKey: '',
-      passphrase: '',
-    })
-  }
-
-  const handleEdit = (conn: SSHConfig) => {
-    setFormData(conn)
-    setEditingId(conn.id || null)
-    setShowForm(true)
+    setFormData(EMPTY_FORM)
   }
 
   const handleTest = async (conn: SSHConfig) => {
     if (!conn.id) return
-    setTestingId(conn.id)
-    setTestResult(null)
-
+    setBusy({ id: conn.id, action: 'test' })
+    setNotice(conn.id, null)
     try {
       const result = await window.electronAPI.ssh.testConnection(conn)
-      setTestResult({ id: conn.id, success: result.success, message: result.message })
+      setNotice(conn.id, { tone: result.success ? 'ok' : 'error', text: result.message })
     } catch (error) {
-      setTestResult({ 
-        id: conn.id, 
-        success: false, 
-        message: error instanceof Error ? error.message : '测试失败' 
+      setNotice(conn.id, {
+        tone: 'error',
+        text: error instanceof Error ? error.message : '测试失败',
       })
     } finally {
-      setTestingId(null)
+      setBusy(null)
     }
   }
 
   const handleConnect = async (conn: SSHConfig) => {
     if (!conn.id) return
-    
-    setConnectingId(conn.id)
-    setConnectResult(null)
-    
+    setBusy({ id: conn.id, action: 'connect' })
+    setNotice(conn.id, null)
+
     try {
       const result = await window.electronAPI.ssh.connect(conn)
-      if (result.success) {
-        const newConnection = {
-          id: result.connectionId,
-          configId: conn.id,
-          name: conn.name,
-          host: conn.host,
-          port: conn.port,
-          username: conn.username,
-          status: 'connected' as const,
-          connectedAt: new Date(),
-        }
-        addToPool(newConnection)
-        
-        // 自动恢复之前打开的数据库
-        const savedDbs = useAppStore.getState().databases.filter(db => db.connectionId === result.connectionId)
-        for (const db of savedDbs) {
-          try {
-            const tablesResult = await window.electronAPI.sqlite.getTables(result.connectionId, db.path)
-            if (tablesResult.success) {
-              useAppStore.getState().addDatabase({
-                ...db,
-                tables: tablesResult.tables.map(name => ({
-                  name,
-                  columns: [],
-                  indexes: [],
-                  rowCount: undefined,
-                })),
-              })
-            }
-          } catch (e) {
-            console.error(`恢复数据库 ${db.path} 失败:`, e)
-          }
-        }
-        
-        // 如果有之前选中的数据库，恢复选中状态
-        const prevDb = savedDbs.find(db => db.path === useAppStore.getState().currentDatabase?.path)
-        if (prevDb) {
-          useAppStore.getState().setCurrentDatabase(prevDb)
-        }
-        
-        setConnectResult({ id: conn.id, success: true, message: '连接成功！' + (savedDbs.length > 0 ? ` 已恢复 ${savedDbs.length} 个数据库。` : '') })
-      } else {
-        setConnectResult({ id: conn.id, success: false, message: result.message || '连接失败' })
+      if (!result.success) {
+        setNotice(conn.id, { tone: 'error', text: result.message || '连接失败' })
+        return
       }
+
+      addToPool({
+        id: result.connectionId,
+        configId: conn.id,
+        kind: 'ssh',
+        name: conn.name,
+        host: conn.host,
+        port: conn.port,
+        username: conn.username,
+        status: 'connected',
+        connectedAt: new Date(),
+      })
+      setActiveConnectionId(result.connectionId)
+
+      // 恢复该连接上次打开的数据库
+      const savedDbs = useAppStore.getState().databases.filter(db => db.connectionId === result.connectionId)
+      let restored = 0
+      for (const db of savedDbs) {
+        const tablesResult = await window.electronAPI.sqlite.getTables(result.connectionId, db.path)
+        if (tablesResult.success) {
+          useAppStore.getState().addDatabase({
+            ...db,
+            tables: tablesResult.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
+          })
+          restored += 1
+        }
+      }
+
+      setNotice(conn.id, {
+        tone: 'ok',
+        text: restored > 0 ? `已连接，恢复了 ${restored} 个数据库` : '已连接',
+      })
     } catch (error) {
-      console.error('连接失败:', error)
-      setConnectResult({ id: conn.id, success: false, message: error instanceof Error ? error.message : '连接失败' })
+      setNotice(conn.id, {
+        tone: 'error',
+        text: error instanceof Error ? error.message : '连接失败',
+      })
     } finally {
-      setConnectingId(null)
+      setBusy(null)
     }
   }
 
-  // 断开连接
   const handleDisconnect = async (conn: SSHConfig) => {
     if (!conn.id) return
-    
-    // 找到池中的连接
     const poolConn = connectionPool.connections.find(c => c.configId === conn.id)
     if (!poolConn) return
-    
+
+    setBusy({ id: conn.id, action: 'disconnect' })
     try {
       await removeFromPool(poolConn.id)
-      setConnectResult({ id: conn.id, success: true, message: '已断开连接' })
+      setNotice(conn.id, null)
     } catch (error) {
-      console.error('断开连接失败:', error)
-      setConnectResult({ id: conn.id, success: false, message: '断开连接失败' })
+      setNotice(conn.id, {
+        tone: 'error',
+        text: error instanceof Error ? error.message : '断开失败',
+      })
+    } finally {
+      setBusy(null)
     }
-  }
-  
-  // 删除连接（包含断开）
-  const handleDelete = async (conn: SSHConfig) => {
-    if (!conn.id) return
-    
-    const poolConn = connectionPool.connections.find(c => c.configId === conn.id)
-    if (poolConn) {
-      if (!confirm('该连接处于活跃状态，确定要删除吗？将同时断开连接。')) return
-    } else {
-      if (!confirm('确定要删除该连接配置吗？')) return
-    }
-    
-    await removeConnection(conn.id)
-  }
-  
-  // 切换活动连接
-  const handleSetActive = (conn: SSHConfig) => {
-    const poolConn = connectionPool.connections.find(c => c.configId === conn.id)
-    if (poolConn) {
-      setActiveConnectionId(poolConn.id)
-    }
-  }
-  
-  // 选择数据库
-  const handleSelectDatabase = (db: typeof databases[0]) => {
-    setCurrentDatabase(db)
-    // 同时切换到对应的连接
-    setActiveConnectionId(db.connectionId)
-  }
-  
-  // 关闭数据库
-  const handleCloseDatabase = (connId: string, dbPath: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    removeDatabase(connId, dbPath)
   }
 
-  // 状态指示灯组件
-  const StatusIndicator = ({ status }: { status: string }) => {
-    if (status === 'connected') {
-      return (
-        <div className="flex items-center gap-1 text-success">
-          <Circle className="w-2 h-2 fill-success" />
-          <span className="text-[10px]">已连接</span>
-        </div>
-      )
+  const handleDelete = async (conn: SSHConfig) => {
+    if (!conn.id) return
+    const poolConn = connectionPool.connections.find(c => c.configId === conn.id)
+    const message = poolConn
+      ? `「${conn.name}」正在使用中，删除配置会同时断开连接。继续？`
+      : `删除「${conn.name}」的连接配置？`
+    if (!window.confirm(message)) return
+    await removeConnection(conn.id)
+  }
+
+  const handleActivate = (conn: SSHConfig) => {
+    const poolConn = connectionPool.connections.find(c => c.configId === conn.id)
+    if (poolConn) setActiveConnectionId(poolConn.id)
+  }
+
+  const handleOpenLocal = async () => {
+    const picked = await window.electronAPI.file.openSqliteFile()
+    if (!picked.success) return
+
+    setLocalBusy(true)
+    setNotice('local', null)
+    const failures: string[] = []
+    let opened = 0
+
+    for (const filePath of picked.paths) {
+      const result = await window.electronAPI.sqlite.getTables(LOCAL_CONNECTION_ID, filePath)
+      if (!result.success) {
+        failures.push(`${basename(filePath)}：${result.message ?? '无法打开'}`)
+        continue
+      }
+      addDatabase({
+        path: filePath,
+        name: basename(filePath),
+        tables: result.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
+        connectionId: LOCAL_CONNECTION_ID,
+      })
+      opened += 1
     }
-    if (status === 'connecting') {
-      return (
-        <div className="flex items-center gap-1 text-warning">
-          <Circle className="w-2 h-2 fill-warning animate-pulse" />
-          <span className="text-[10px]">连接中</span>
-        </div>
-      )
+
+    setActiveConnectionId(LOCAL_CONNECTION_ID)
+    setLocalBusy(false)
+
+    if (failures.length > 0) {
+      setNotice('local', { tone: 'error', text: failures.join('；') })
+    } else if (opened > 0) {
+      setNotice('local', { tone: 'ok', text: `已打开 ${opened} 个数据库` })
     }
-    if (status === 'error') {
-      return (
-        <div className="flex items-center gap-1 text-error">
-          <Circle className="w-2 h-2 fill-error" />
-          <span className="text-[10px]">错误</span>
-        </div>
-      )
+  }
+
+  const handleSelectDatabase = (db: typeof databases[number]) => {
+    setCurrentDatabase(db)
+    setActiveConnectionId(db.connectionId)
+  }
+
+  const handleCloseDatabase = async (db: typeof databases[number]) => {
+    removeDatabase(db.connectionId, db.path)
+    if (db.connectionId === LOCAL_CONNECTION_ID) {
+      try {
+        await window.electronAPI.sqlite.closeLocal(db.path)
+      } catch {
+        // 关闭句柄失败不影响列表移除
+      }
     }
-    return (
-      <div className="flex items-center gap-1 text-text-muted">
-        <Circle className="w-2 h-2 fill-current opacity-30" />
-        <span className="text-[10px]">未连接</span>
-      </div>
-    )
+  }
+
+  const sourceLabel = (connectionId: string) => {
+    if (connectionId === LOCAL_CONNECTION_ID) return '本地'
+    const conn = connectionPool.connections.find(c => c.id === connectionId)
+    return conn ? conn.name : '离线'
+  }
+
+  const connectionDatabaseCount = (configId: string) => {
+    const poolConn = connectionPool.connections.find(c => c.configId === configId)
+    if (!poolConn) return 0
+    return databases.filter(db => db.connectionId === poolConn.id).length
   }
 
   return (
-    <div className="h-full flex flex-col">
-      {/* Header */}
-      <header className="h-12 bg-toolbar-bg border-b border-border rounded-t-xl flex items-center justify-between px-4">
-        <div className="flex items-center gap-3">
-          <h1 className="text-sm font-medium">连接管理</h1>
-          {connectionPool.connections.length > 0 && (
-            <div className="flex items-center gap-1.5 px-2 py-1 bg-success/10 rounded-full">
-              <Wifi className="w-3 h-3 text-success" />
-              <span className="text-[10px] text-success">{connectionPool.connections.length} 个活跃连接</span>
-            </div>
-          )}
+    <div className="conn-page">
+      <header className="cn-header">
+        <div className="cn-header-inner">
+          <div>
+            <h1 className="cn-title">连接</h1>
+            <p className="cn-subtitle">
+              {savedConnections.length} 台服务器 · {connectedCount} 个已连接 · {localDatabases.length} 个本地库
+            </p>
+          </div>
+          <div className="cn-header-actions">
+            <button type="button" className="cn-btn cn-btn-ghost" onClick={handleOpenLocal} disabled={localBusy}>
+              {localBusy
+                ? <Loader2 size={ICON} strokeWidth={STROKE} className="animate-spin" />
+                : <FolderOpen size={ICON} strokeWidth={STROKE} />}
+              打开本地文件
+            </button>
+            <button type="button" className="cn-btn cn-btn-primary" onClick={openCreate}>
+              <Plus size={ICON} strokeWidth={STROKE} />
+              新建 SSH 连接
+            </button>
+          </div>
         </div>
-        <button
-          onClick={() => { setShowForm(true); setEditingId(null); resetForm() }}
-          className="flex items-center gap-1.5 px-4 py-2 text-white rounded-xl text-xs font-medium neu-btn-primary"
-        >
-          <Plus className="w-4 h-4" />
-          新建连接
-        </button>
       </header>
 
-      {/* Content */}
-      <div className="flex-1 p-4 overflow-auto">
-        {/* 已打开的数据库快捷栏 */}
-        {databases.length > 0 && (
-          <div className="mb-4 p-3 bg-panel rounded-xl border border-border">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-xs font-medium text-text-muted flex items-center gap-1.5">
-                <Database className="w-3.5 h-3.5" />
-                已打开的数据库
-              </h3>
+      <div className="cn-body">
+        <div className="cn-inner">
+          <section>
+            <div className="cn-section-head">
+              <h2 className="cn-section-title">已打开的数据库</h2>
+              <span className="cn-count">{databases.length}</span>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {databases.map((db) => {
-                const isActive = currentDatabase?.path === db.path && currentDatabase?.connectionId === db.connectionId
-                return (
-                  <button
-                    key={`${db.connectionId}-${db.path}`}
-                    onClick={() => handleSelectDatabase(db)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all ${
-                      isActive 
-                        ? 'neu-btn-primary text-white' 
-                        : 'round-btn text-text hover:text-accent'
-                    }`}
-                  >
-                    <Database className="w-3.5 h-3.5" />
-                    <span className="max-w-[120px] truncate">{db.name}</span>
-                    <button
-                      onClick={(e) => handleCloseDatabase(db.connectionId, db.path, e)}
-                      className="ml-1 p-0.5 rounded hover:text-error transition-colors"
-                    >
-                      ×
+
+            <div className="cn-list">
+              {databases.length === 0 ? (
+                <div className="cn-empty">
+                  <p className="cn-empty-title">还没有打开数据库</p>
+                  <p className="cn-empty-sub">打开本机的 .db 文件，或连接服务器后从远端打开</p>
+                  <div className="cn-empty-actions">
+                    <button type="button" className="cn-btn cn-btn-ghost" onClick={handleOpenLocal} disabled={localBusy}>
+                      <FolderOpen size={ICON} strokeWidth={STROKE} />
+                      选择文件
                     </button>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* 连接池视图 */}
-        {connectionPool.connections.length > 0 && (
-          <div className="mb-4">
-            <h3 className="text-xs font-medium text-text-muted mb-2 flex items-center gap-1.5">
-              <Wifi className="w-3.5 h-3.5" />
-              活跃连接池
-            </h3>
-            <div className="flex gap-3 flex-wrap p-2 bg-panel rounded-xl">
-              {connectionPool.connections.map((conn) => {
-                return (
-                  <div
-                    key={conn.id}
-                    onClick={() => setActiveConnectionId(conn.id)}
-                    className={`flex items-center gap-3 px-4 py-3 rounded-2xl cursor-pointer transition-all ${
-                      activeConnectionId === conn.id
-                        ? 'neu-inset'
-                        : 'neu-btn hover:scale-[1.02]'
-                    }`}
-                  >
-                    <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-success/20">
-                      <Server className="w-5 h-5 text-success" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold">{conn.name}</div>
-                      <div className="text-xs text-text-muted">{conn.host}:{conn.port}</div>
-                    </div>
-                    {activeConnectionId === conn.id && (
-                      <div className="ml-2 w-2.5 h-2.5 rounded-full bg-success animate-pulse" style={{ boxShadow: '0 0 6px rgba(166, 227, 161, 0.6)' }} />
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* 连接列表 */}
-        {savedConnections.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-64 text-text-muted">
-            <Server className="w-12 h-12 mb-4 opacity-50" />
-            <p>暂无保存的连接</p>
-            <p className="text-xs mt-1">点击右上角按钮添加新连接</p>
-          </div>
-        ) : (
-          <div className="p-2 bg-panel rounded-xl">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {savedConnections.map((conn) => {
-              const status = getConnectionStatus(conn.id!)
-              const connected = isConnected(conn.id!)
-              const isActive = activeConnectionId && connectionPool.connections.find(c => c.id === activeConnectionId)?.configId === conn.id
-              const isConnecting = connectingId === conn.id
-              const connDatabases = getConnectionDatabases(conn.id!)
-              
-              return (
-                <div
-                  key={conn.id}
-                  className={`rounded-2xl p-5 transition-all ${
-                    isActive 
-                      ? 'neu-inset' 
-                      : connected
-                        ? 'neu-card'
-                        : 'neu-card hover:scale-[1.01]'
-                  }`}
-                >
-                  <div className="flex items-start justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className={`p-1.5 rounded ${connected ? 'bg-success/20' : 'bg-accent/10'}`}>
-                        <Server className={`w-4 h-4 ${connected ? 'text-success' : 'text-accent'}`} />
-                      </div>
-                      <div>
-                        <h3 className="font-medium text-sm">{conn.name}</h3>
-                        <StatusIndicator status={status} />
-                      </div>
-                    </div>
-                    <div className="flex gap-1">
-                      <button
-                        onClick={() => handleEdit(conn)}
-                        className="p-2 text-text-muted hover:text-accent rounded-xl round-btn"
-                        title="编辑"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(conn)}
-                        className="p-2 text-text-muted hover:text-error rounded-xl round-btn"
-                        title="删除"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5 text-xs text-text-dim mb-4">
-                    <div className="flex items-center gap-2">
-                      <span className="text-text-muted w-14">主机:</span>
-                      <span>{conn.host}:{conn.port}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-text-muted w-14">用户:</span>
-                      <span>{conn.username}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-text-muted w-14">认证:</span>
-                      <span className="flex items-center gap-1">
-                        {conn.authType === 'password' && <Key className="w-3 h-3" />}
-                        {conn.authType === 'privateKey' && <Shield className="w-3 h-3" />}
-                        {conn.authType === 'password' && '密码'}
-                        {conn.authType === 'privateKey' && '私钥'}
-                        {conn.authType === 'agent' && 'SSH Agent'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 连接的数据库列表 */}
-                  {connDatabases.length > 0 && (
-                    <div className="mb-3 p-2 bg-hover rounded">
-                      <div className="text-[10px] text-text-muted mb-1">已打开的数据库:</div>
-                      <div className="flex flex-wrap gap-1">
-                        {connDatabases.map((db) => (
-                          <span 
-                            key={db.path}
-                            className="text-[10px] px-1.5 py-0.5 bg-accent/10 text-accent rounded flex items-center gap-1"
-                          >
-                            <Database className="w-2.5 h-2.5" />
-                            {db.name}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 测试结果提示 */}
-                  {testResult?.id === conn.id && testResult && (
-                    <div className={`mb-2 p-2 rounded text-xs flex items-center gap-1.5 ${
-                      testResult.success ? 'bg-success/10 text-success' : 'bg-error/10 text-error'
-                    }`}>
-                      {testResult.success ? <CheckCircle className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
-                      {testResult.message}
-                    </div>
-                  )}
-
-                  {/* 连接结果提示 */}
-                  {connectResult?.id === conn.id && connectResult && (
-                    <div className={`mb-2 p-2 rounded text-xs flex items-center gap-1.5 ${
-                      connectResult.success ? 'bg-success/10 text-success' : 'bg-error/10 text-error'
-                    }`}>
-                      {connectResult.success ? <CheckCircle className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
-                      {connectResult.message}
-                    </div>
-                  )}
-
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => handleTest(conn)}
-                      disabled={testingId === conn.id || isConnecting}
-                      className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-text rounded-xl text-xs font-medium round-btn hover:text-accent disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                    >
-                      {testingId === conn.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Play className="w-4 h-4" />
-                      )}
-                      {testingId === conn.id ? '测试中...' : '测试'}
-                    </button>
-                    
-                    {connected ? (
-                      <>
-                        <button
-                          onClick={() => handleSetActive(conn)}
-                          className={`flex-1 px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-all ${
-                            isActive 
-                              ? 'neu-inset text-success' 
-                              : 'round-btn text-info hover:text-success'
-                          }`}
-                        >
-                          <CheckCircle className="w-4 h-4" />
-                          {isActive ? '当前' : '激活'}
-                        </button>
-                        <button
-                          onClick={() => handleDisconnect(conn)}
-                          className="flex-1 px-3 py-2 text-error rounded-xl text-xs font-medium round-btn hover:scale-[1.02] flex items-center justify-center gap-1.5 transition-all"
-                        >
-                          <Unlink className="w-4 h-4" />
-                          断开
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        onClick={() => handleConnect(conn)}
-                        disabled={isConnecting}
-                        className="flex-1 px-3 py-2 text-white rounded-xl text-xs font-medium neu-btn-primary disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
-                      >
-                        {isConnecting ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Link className="w-4 h-4" />
-                        )}
-                        {isConnecting ? '连接中...' : '连接'}
-                      </button>
-                    )}
                   </div>
                 </div>
-              )
-            })}
-          </div>
-          </div>
-        )}
+              ) : (
+                databases.map(db => {
+                  const isCurrent = currentDatabase?.path === db.path
+                    && currentDatabase?.connectionId === db.connectionId
+                    && db.connectionId === activeConnectionId
+                  return (
+                    <div className="cn-row cn-row-db" key={`${db.connectionId}-${db.path}`} data-active={isCurrent}>
+                      <button
+                        type="button"
+                        className="cn-row-main cn-row-hit"
+                        onClick={() => handleSelectDatabase(db)}
+                        title="设为当前数据库"
+                      >
+                        <span className="cn-row-title">
+                          <Database size={ICON} strokeWidth={STROKE} className="cn-row-icon" />
+                          <span className="cn-row-name">{db.name}</span>
+                          {isCurrent && <span className="cn-current">当前</span>}
+                        </span>
+                        <span className="cn-row-meta" title={db.path}>{db.path}</span>
+                      </button>
+
+                      <span className="cn-row-tables">{db.tables.length} 表</span>
+                      <span className="cn-row-source">{sourceLabel(db.connectionId)}</span>
+
+                      <button
+                        type="button"
+                        className="cn-icon-btn"
+                        data-tone="danger"
+                        onClick={() => handleCloseDatabase(db)}
+                        title="关闭数据库"
+                      >
+                        <X size={ICON} strokeWidth={STROKE} />
+                      </button>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+
+            {notices.local && (
+              <div className="cn-notice" data-tone={notices.local.tone}>{notices.local.text}</div>
+            )}
+          </section>
+
+          <section>
+            <div className="cn-section-head">
+              <h2 className="cn-section-title">SSH 服务器</h2>
+              <span className="cn-count">{savedConnections.length}</span>
+            </div>
+
+            <div className="cn-list">
+              {savedConnections.length === 0 ? (
+                <div className="cn-empty">
+                  <p className="cn-empty-title">还没有添加服务器</p>
+                  <p className="cn-empty-sub">填好主机、账号和认证方式即可通过 SSH 直接读写远端数据库</p>
+                  <div className="cn-empty-actions">
+                    <button type="button" className="cn-btn cn-btn-primary" onClick={openCreate}>
+                      <Plus size={ICON} strokeWidth={STROKE} />
+                      新建 SSH 连接
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                savedConnections.map(conn => {
+                  const poolConn = connectionPool.connections.find(c => c.configId === conn.id)
+                  const status = poolConn?.status ?? 'disconnected'
+                  const isConnected = status === 'connected'
+                  const isActive = !!poolConn && activeConnectionId === poolConn.id
+                  const isBusy = busy !== null && busy.id === conn.id
+                  const notice = conn.id ? notices[conn.id] : undefined
+                  const dbCount = connectionDatabaseCount(conn.id!)
+
+                  return (
+                    <div className="cn-row" key={conn.id} data-active={isActive}>
+                      <span className="cn-dot" data-state={status} />
+
+                      <div className="cn-row-main">
+                        <div className="cn-row-title">
+                          <span className="cn-row-name">{conn.name}</span>
+                          {isActive && <span className="cn-current">当前</span>}
+                        </div>
+                        <div className="cn-row-meta">
+                          {conn.username}@{conn.host}:{conn.port} · {AUTH_LABEL[conn.authType]}
+                          {dbCount > 0 ? ` · ${dbCount} 个库` : ''}
+                        </div>
+                        {notice && (
+                          <div className="cn-notice" data-tone={notice.tone}>{notice.text}</div>
+                        )}
+                      </div>
+
+                      <div className="cn-row-actions">
+                        {isConnected ? (
+                          <>
+                            {!isActive && (
+                              <button type="button" className="cn-btn cn-btn-text" onClick={() => handleActivate(conn)}>
+                                切换
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="cn-icon-btn"
+                              onClick={() => handleDisconnect(conn)}
+                              disabled={isBusy}
+                              title="断开连接"
+                            >
+                              {isBusy && busy?.action === 'disconnect'
+                                ? <Loader2 size={ICON} strokeWidth={STROKE} className="animate-spin" />
+                                : <Unlink size={ICON} strokeWidth={STROKE} />}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="cn-btn cn-btn-ghost"
+                            onClick={() => handleConnect(conn)}
+                            disabled={isBusy}
+                          >
+                            {isBusy && busy?.action === 'connect'
+                              ? <Loader2 size={ICON} strokeWidth={STROKE} className="animate-spin" />
+                              : <Link2 size={ICON} strokeWidth={STROKE} />}
+                            {isBusy && busy?.action === 'connect' ? '连接中' : '连接'}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          className="cn-icon-btn"
+                          onClick={() => handleTest(conn)}
+                          disabled={isBusy}
+                          title="测试连接"
+                        >
+                          {isBusy && busy?.action === 'test'
+                            ? <Loader2 size={ICON} strokeWidth={STROKE} className="animate-spin" />
+                            : <Activity size={ICON} strokeWidth={STROKE} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="cn-icon-btn"
+                          onClick={() => openEdit(conn)}
+                          title="编辑"
+                        >
+                          <Pencil size={ICON} strokeWidth={STROKE} />
+                        </button>
+                        <button
+                          type="button"
+                          className="cn-icon-btn"
+                          data-tone="danger"
+                          onClick={() => handleDelete(conn)}
+                          title="删除"
+                        >
+                          <Trash2 size={ICON} strokeWidth={STROKE} />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </section>
+        </div>
       </div>
 
-      {/* Form Modal */}
       {showForm && (
-        <div className="fixed inset-0 flex items-center justify-center z-50" style={{ backgroundColor: 'rgba(0, 0, 0, 0.25)', backdropFilter: 'blur(4px)' }}>
-          <div className="w-[480px] max-h-[90vh] overflow-hidden bg-panel rounded-2xl" style={{ boxShadow: '0 8px 32px rgba(0, 0, 0, 0.2), 0 2px 8px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.05)' }}>
-            <div className="p-5 border-b border-border">
-              <h2 className="text-lg font-semibold">{editingId ? '编辑连接' : '新建连接'}</h2>
-              <p className="text-xs text-text-muted mt-1">配置 SSH 连接信息</p>
+        <div
+          className="cn-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowForm(false)
+          }}
+        >
+          <div className="cn-modal" role="dialog" aria-modal="true">
+            <div className="cn-modal-head">
+              <h2 className="cn-modal-title">{editingId ? '编辑连接' : '新建 SSH 连接'}</h2>
+              <button type="button" className="cn-icon-btn" onClick={() => setShowForm(false)} title="关闭">
+                <X size={ICON} strokeWidth={STROKE} />
+              </button>
             </div>
-            
-            <form onSubmit={handleSubmit} className="p-4 space-y-4">
-              <div>
-                <label className="block text-xs text-text-muted mb-1">连接名称</label>
-                <input
-                  type="text"
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  placeholder="例如: 生产服务器"
-                  className="w-full"
-                  required
-                />
-              </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-2">
-                  <label className="block text-xs text-text-muted mb-1">主机地址</label>
+            <form onSubmit={handleSubmit} style={{ display: 'contents' }}>
+              <div className="cn-modal-body">
+                <div>
+                  <label className="cn-label" htmlFor="conn-name">名称</label>
                   <input
-                    type="text"
-                    value={formData.host}
-                    onChange={(e) => setFormData({ ...formData, host: e.target.value })}
-                    placeholder="192.168.1.1"
-                    className="w-full"
+                    id="conn-name"
+                    className="cn-input"
+                    value={formData.name}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    placeholder="生产服务器"
                     required
                   />
                 </div>
-                <div>
-                  <label className="block text-xs text-text-muted mb-1">端口</label>
-                  <input
-                    type="number"
-                    value={formData.port}
-                    onChange={(e) => setFormData({ ...formData, port: parseInt(e.target.value) })}
-                    className="w-full"
-                    min={1}
-                    max={65535}
-                    required
-                  />
-                </div>
-              </div>
 
-              <div>
-                <label className="block text-xs text-text-muted mb-1">用户名</label>
-                <input
-                  type="text"
-                  value={formData.username}
-                  onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                  placeholder="root"
-                  className="w-full"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-text-dim mb-2 font-medium">认证方式</label>
-                <div className="flex gap-2">
-                  {(['password', 'privateKey', 'agent'] as const).map((type) => (
-                    <button
-                      key={type}
-                      type="button"
-                      onClick={() => setFormData({ ...formData, authType: type })}
-                      className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-medium transition-all ${
-                        formData.authType === type
-                          ? 'neu-inset text-accent'
-                          : 'round-btn text-text-muted hover:text-accent'
-                      }`}
-                    >
-                      {type === 'password' && '密码'}
-                      {type === 'privateKey' && '私钥'}
-                      {type === 'agent' && 'SSH Agent'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {formData.authType === 'password' && (
-                <div>
-                  <label className="block text-xs text-text-muted mb-1">密码</label>
-                  <input
-                    type="password"
-                    value={formData.password}
-                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                    className="w-full"
-                  />
-                </div>
-              )}
-
-              {formData.authType === 'privateKey' && (
-                <>
+                <div className="cn-field-grid">
                   <div>
-                    <label className="block text-xs text-text-muted mb-1">私钥内容</label>
-                    <textarea
-                      value={formData.privateKey}
-                      onChange={(e) => setFormData({ ...formData, privateKey: e.target.value })}
-                      placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                      className="w-full h-24 font-mono text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-text-muted mb-1">私钥密码（可选）</label>
+                    <label className="cn-label" htmlFor="conn-host">主机</label>
                     <input
-                      type="password"
-                      value={formData.passphrase}
-                      onChange={(e) => setFormData({ ...formData, passphrase: e.target.value })}
-                      className="w-full"
+                      id="conn-host"
+                      className="cn-input"
+                      value={formData.host}
+                      onChange={(e) => setFormData({ ...formData, host: e.target.value })}
+                      placeholder="10.0.0.12"
+                      required
                     />
                   </div>
-                </>
-              )}
+                  <div>
+                    <label className="cn-label" htmlFor="conn-port">端口</label>
+                    <input
+                      id="conn-port"
+                      className="cn-input"
+                      type="number"
+                      value={formData.port}
+                      onChange={(e) => setFormData({ ...formData, port: parseInt(e.target.value) })}
+                      min={1}
+                      max={65535}
+                      required
+                    />
+                  </div>
+                </div>
 
-              <div className="flex justify-end gap-3 pt-4 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setShowForm(false)}
-                  className="px-4 py-2 text-xs font-medium text-text-muted rounded-xl round-btn hover:text-text"
-                >
+                <div>
+                  <label className="cn-label" htmlFor="conn-user">用户名</label>
+                  <input
+                    id="conn-user"
+                    className="cn-input"
+                    value={formData.username}
+                    onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+                    placeholder="root"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <span className="cn-label">认证方式</span>
+                  <div className="cn-segment">
+                    {AUTH_OPTIONS.map(option => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        data-selected={formData.authType === option.value}
+                        onClick={() => setFormData({ ...formData, authType: option.value })}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {formData.authType === 'password' && (
+                  <div>
+                    <label className="cn-label" htmlFor="conn-password">密码</label>
+                    <input
+                      id="conn-password"
+                      className="cn-input"
+                      type="password"
+                      value={formData.password}
+                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                    />
+                  </div>
+                )}
+
+                {formData.authType === 'privateKey' && (
+                  <>
+                    <div>
+                      <label className="cn-label" htmlFor="conn-key">私钥内容</label>
+                      <textarea
+                        id="conn-key"
+                        className="cn-input cn-textarea"
+                        value={formData.privateKey}
+                        onChange={(e) => setFormData({ ...formData, privateKey: e.target.value })}
+                        placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                      />
+                    </div>
+                    <div>
+                      <label className="cn-label" htmlFor="conn-passphrase">私钥口令</label>
+                      <input
+                        id="conn-passphrase"
+                        className="cn-input"
+                        type="password"
+                        value={formData.passphrase}
+                        onChange={(e) => setFormData({ ...formData, passphrase: e.target.value })}
+                        placeholder="留空表示私钥未加密"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {formData.authType === 'agent' && (
+                  <p className="cn-empty-sub">
+                    使用系统 SSH Agent 中的密钥认证，需要本机已启动 ssh-agent 并添加私钥
+                  </p>
+                )}
+              </div>
+
+              <div className="cn-modal-foot">
+                <button type="button" className="cn-btn cn-btn-ghost" onClick={() => setShowForm(false)}>
                   取消
                 </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 text-white rounded-xl text-xs font-medium neu-btn-primary"
-                >
+                <button type="submit" className="cn-btn cn-btn-primary">
                   {editingId ? '保存' : '创建'}
                 </button>
               </div>

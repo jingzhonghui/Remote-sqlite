@@ -16,6 +16,7 @@
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "chcp 65001 && vite",
+    "prebuild": "node scripts/clean.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "electron:dev": "chcp 65001 && pnpm run build && electron .",
@@ -28,7 +29,7 @@
     "electron:build:win:zip": "pnpm run build && electron-builder --win zip",
     "electron:build:win:all": "pnpm run build && electron-builder --win nsis zip",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
-    "postinstall": "electron-builder install-app-deps"
+    "postinstall": "electron-builder install-app-deps && node scripts/install-sqlite-prebuild.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -42,6 +43,7 @@
     "@langchain/core": "^1.1.48",
     "@langchain/openai": "^1.4.7",
     "@monaco-editor/react": "^4.6.0",
+    "better-sqlite3": "11.10.0",
     "clsx": "^2.0.0",
     "electron-store": "^11.0.2",
     "highlight.js": "^11.11.1",
@@ -95,6 +97,9 @@
       "node_modules/cpu-features/**/*",
       "node_modules/nan/**/*",
       "node_modules/buildcheck/**/*",
+      "node_modules/better-sqlite3/**/*",
+      "node_modules/bindings/**/*",
+      "node_modules/file-uri-to-path/**/*",
       "node_modules/asn1/**/*",
       "node_modules/bcrypt-pbkdf/**/*",
       "node_modules/safer-buffer/**/*",

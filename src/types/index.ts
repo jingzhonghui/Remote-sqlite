@@ -13,10 +13,17 @@ export interface SSHConfig {
   jumpHost?: SSHConfig
 }
 
+// 连接类型：SSH 远程服务器 或 本地文件
+export type ConnectionKind = 'ssh' | 'local'
+
+/** 本地文件伪连接的固定 id，主进程与服务层共用同一约定 */
+export const LOCAL_CONNECTION_ID = 'local'
+
 // 连接状态
 export interface Connection {
   id: string
   configId: string  // 关联的配置ID
+  kind?: ConnectionKind
   name: string
   host: string
   port: number

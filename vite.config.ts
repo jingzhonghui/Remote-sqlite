@@ -15,7 +15,7 @@ export default defineConfig({
         vite: {
           build: {
             rollupOptions: {
-              external: ['ssh2', 'cpu-features', 'nan', 'crypto', 'fs', 'path', 'os', 'http', 'https', 'net', 'tls', 'stream', 'util', 'events', 'buffer', 'url', 'querystring', 'zlib', 'child_process'],
+              external: ['better-sqlite3', 'ssh2', 'cpu-features', 'nan', 'crypto', 'fs', 'path', 'os', 'http', 'https', 'net', 'tls', 'stream', 'util', 'events', 'buffer', 'url', 'querystring', 'zlib', 'child_process'],
             },
           },
         },
@@ -39,6 +39,10 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+  },
+  // 5173 落在 Windows Hyper-V/WinNAT 保留的端口段（5161-5260）内，绑定会报 EACCES
+  server: {
+    port: 5280,
   },
   optimizeDeps: {
     include: ['monaco-editor'],

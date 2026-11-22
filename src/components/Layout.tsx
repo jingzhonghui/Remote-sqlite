@@ -4,6 +4,7 @@ import SettingsPanel from './SettingsPanel'
 import AIAssistantPanel from './AIAssistantPanel'
 import { useAIStore } from '../stores/useAIStore'
 import { useAppStore } from '../stores/useAppStore'
+import '../styles/sidebar.css'
 
 interface LayoutProps {
   children: React.ReactNode
@@ -12,10 +13,10 @@ interface LayoutProps {
 }
 
 const navItems = [
-  { key: 'connection', path: '/', icon: Link2, label: '连接管理' },
-  { key: 'database', path: '/database', icon: Database, label: '数据浏览' },
-  { key: 'sql', path: '/sql', icon: FileCode, label: 'SQL 编辑器' },
-  { key: 'designer', path: '/designer', icon: Table2, label: '可视化建表' },
+  { key: 'connection', path: '/', icon: Link2, label: '连接管理', short: '连接' },
+  { key: 'database', path: '/database', icon: Database, label: '数据浏览', short: '数据' },
+  { key: 'sql', path: '/sql', icon: FileCode, label: 'SQL 编辑器', short: 'SQL' },
+  { key: 'designer', path: '/designer', icon: Table2, label: '可视化建表', short: '建表' },
 ]
 
 // 默认宽度和限制
@@ -68,62 +69,58 @@ export default function Layout({ children, currentTab, onTabChange }: LayoutProp
     <>
       <div className="flex h-screen bg-bg text-text overflow-hidden">
         {/* Left Sidebar */}
-        <aside className="w-16 flex flex-col py-4 px-2 flex-shrink-0" style={{ backgroundColor: 'var(--sidebar)' }}>
+        <aside className="app-rail">
           {/* Logo */}
-          <div className="mb-4 flex items-center justify-center">
-            <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: 'var(--panel)', boxShadow: 'var(--neu-shadow-sm)' }}>
-              <Database className="w-6 h-6" style={{ color: 'var(--accent)' }} />
-            </div>
+          <div className="rail-logo" title="RemoteSQLite">
+            <Database size={17} strokeWidth={1.5} />
           </div>
-          
+
           {/* Nav Items */}
-          <nav className="flex-1 space-y-3">
-            {navItems.map((item) => (
-              <button
-                key={item.key}
-                onClick={() => onTabChange(item.key)}
-                className={`w-full flex flex-col items-center justify-center py-3 rounded-xl transition-all duration-200 ${
-                  currentTab === item.key
-                    ? 'neu-inset text-accent' 
-                    : 'round-btn text-text-muted hover:text-text'
-                }`}
-                title={item.label}
-              >
-                <item.icon className="w-5 h-5" />
-                <span className="text-[10px] mt-1.5 font-medium">{item.label.slice(0, 2)}</span>
-              </button>
-            ))}
+          <nav className="rail-nav">
+            {navItems.map((item) => {
+              const active = currentTab === item.key
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => onTabChange(item.key)}
+                  className="rail-item"
+                  data-active={active}
+                  aria-current={active ? 'page' : undefined}
+                  title={item.label}
+                >
+                  <item.icon size={18} strokeWidth={1.5} />
+                  <span className="rail-label">{item.short}</span>
+                </button>
+              )
+            })}
           </nav>
 
+          <div className="rail-spacer" />
+
           {/* Bottom Actions */}
-          <div className="space-y-3 pt-4 border-t" style={{ borderColor: 'var(--border)' }}>
-            {/* AI 助手按钮 - 放在设置按钮上方 */}
+          <div className="rail-divider" />
+          <div className="rail-nav" style={{ marginTop: 0 }}>
             <button
+              type="button"
               onClick={() => aiEnabled && setPanelOpen(!isPanelOpen)}
               disabled={!aiEnabled}
-              className={`w-full flex flex-col items-center justify-center py-3 rounded-xl transition-all duration-200 ${
-                !aiEnabled
-                  ? 'opacity-40 cursor-not-allowed'
-                  : isPanelOpen
-                    ? 'bg-accent/15 text-accent cursor-pointer'
-                    : 'text-text-muted hover:bg-hover hover:text-accent cursor-pointer'
-              }`}
+              className="rail-item"
+              data-active={isPanelOpen}
               title={!aiEnabled ? '请先在设置中启用 AI 助手' : isPanelOpen ? '收起 AI 助手' : '展开 AI 助手'}
             >
-              <Bot className="w-5 h-5" />
-              <span className="text-[10px] mt-1.5 font-medium">
-                {isPanelOpen ? '收起' : 'AI助手'}
-              </span>
+              <Bot size={18} strokeWidth={1.5} />
+              <span className="rail-label">AI</span>
             </button>
-            
-            {/* 设置按钮 */}
-            <button 
+
+            <button
+              type="button"
               onClick={() => setSettingsOpen(true)}
-              className="w-full flex flex-col items-center justify-center py-3 rounded-xl round-btn text-text-muted hover:text-text"
+              className="rail-item"
               title="设置"
             >
-              <Settings className="w-5 h-5" />
-              <span className="text-[10px] mt-1.5 font-medium">设置</span>
+              <Settings size={18} strokeWidth={1.5} />
+              <span className="rail-label">设置</span>
             </button>
           </div>
         </aside>
@@ -131,8 +128,8 @@ export default function Layout({ children, currentTab, onTabChange }: LayoutProp
         {/* Main Content Area */}
         <div className="flex-1 flex overflow-hidden">
           {/* Main Content */}
-          <main className={`flex-1 overflow-hidden p-1.5 transition-all duration-300`} style={{ minWidth: MIN_MAIN_WIDTH }}>
-            <div className="h-full neu-card p-1">
+          <main className="flex-1 overflow-hidden p-2" style={{ minWidth: MIN_MAIN_WIDTH }}>
+            <div className="h-full bg-panel border border-border rounded-xl overflow-hidden">
               {children}
             </div>
           </main>

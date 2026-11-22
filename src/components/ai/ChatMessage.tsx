@@ -46,7 +46,7 @@ export function ChatMessage({ message, isLast, streamState }: ChatMessageProps) 
       {/* 头像 */}
       <div className={`flex-shrink-0 w-8 h-8 rounded-xl flex items-center justify-center ${
         isUser
-          ? 'bg-accent text-white'
+          ? 'bg-accent-solid text-white'
           : 'bg-accent/10 text-accent'
       }`}>
         {isUser ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
@@ -56,7 +56,7 @@ export function ChatMessage({ message, isLast, streamState }: ChatMessageProps) 
       <div className={`flex-1 max-w-[85%] ${isUser ? 'text-right' : ''}`}>
         <div className={`inline-block text-left ${
           isUser 
-            ? 'bg-accent text-white px-4 py-2 rounded-2xl rounded-tr-sm' 
+            ? 'bg-accent-solid text-white px-4 py-2 rounded-2xl rounded-tr-sm' 
             : ''
         }`}>
           {isUser ? (
@@ -306,7 +306,7 @@ function SQLMessage({ sql, content }: { sql: string; content: string }) {
         <div className="flex gap-2 px-3 py-2 bg-border/30">
           <button
             onClick={handleExecute}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-accent text-white text-xs hover:bg-accent/90 transition-colors"
+            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-accent-solid text-white text-xs hover:bg-accent-solid/90 transition-colors"
           >
             <Play className="w-3 h-3" />
             执行

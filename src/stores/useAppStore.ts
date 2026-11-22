@@ -1,10 +1,27 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { SSHConfig, Connection, ConnectionPool, DatabaseInfo, SqlHistory, TableDesign, DesignerTab } from '../types'
+import type { SSHConfig, Connection, ConnectionPool, DatabaseInfo, SqlHistory, TableDesign, DesignerTab, TableInfo } from '../types'
+import { LOCAL_CONNECTION_ID } from '../types'
 import type { AIConfig, ChatSession } from '../types/ai'
 import { DEFAULT_AI_CONFIG } from '../types/ai'
 
 export type Theme = 'dark' | 'light'
+
+/**
+ * 本地文件伪连接：让"打开的本地 .db"和远端库共用同一套 UI 与数据通路。
+ * 它不需要登录，也不会被持久化，每次启动自动注入。
+ */
+export const LOCAL_PSEUDO_CONNECTION: Connection = {
+  id: LOCAL_CONNECTION_ID,
+  configId: LOCAL_CONNECTION_ID,
+  kind: 'local',
+  name: '本地文件',
+  host: 'localhost',
+  port: 0,
+  username: '',
+  status: 'connected',
+  connectedAt: new Date(),
+}
 
 interface AppState {
   // 主题
@@ -55,6 +72,7 @@ interface AppState {
   setCurrentDatabase: (database: DatabaseInfo | null) => void
   addDatabase: (database: DatabaseInfo) => void
   removeDatabase: (connectionId: string, dbPath: string) => void
+  updateDatabaseTables: (connectionId: string, dbPath: string, tables: TableInfo[]) => void
   setSelectedTable: (table: string | null) => void
   
   // Actions - SQL
@@ -97,8 +115,8 @@ export const useAppStore = create<AppState>()(
       theme: 'dark',
       fontSize: 14,
       savedConnections: [],
-      connectionPool: { connections: [], activeConnectionId: null },
-      activeConnectionId: null,
+      connectionPool: { connections: [LOCAL_PSEUDO_CONNECTION], activeConnectionId: LOCAL_CONNECTION_ID },
+      activeConnectionId: LOCAL_CONNECTION_ID,
       databases: [],
       currentDatabase: null,
       selectedTable: null,
@@ -123,7 +141,7 @@ export const useAppStore = create<AppState>()(
         // 如果连接在池中，先断开
         const pool = get().connectionPool
         const connInPool = pool.connections.find(c => c.configId === id)
-        if (connInPool) {
+        if (connInPool && connInPool.kind !== 'local') {
           try {
             await window.electronAPI.ssh.disconnect(connInPool.id)
           } catch (e) {
@@ -183,10 +201,12 @@ export const useAppStore = create<AppState>()(
         }),
 
       removeFromPool: async (connectionId) => {
-        try {
-          await window.electronAPI.ssh.disconnect(connectionId)
-        } catch (e) {
-          console.error('断开连接失败:', e)
+        if (connectionId !== LOCAL_CONNECTION_ID) {
+          try {
+            await window.electronAPI.ssh.disconnect(connectionId)
+          } catch (e) {
+            console.error('断开连接失败:', e)
+          }
         }
         set((state) => {
           const remaining = state.connectionPool.connections.filter(c => c.id !== connectionId)
@@ -218,13 +238,19 @@ export const useAppStore = create<AppState>()(
         })),
 
       setActiveConnectionId: (connectionId) =>
-        set((state) => ({
-          activeConnectionId: connectionId,
-          connectionPool: {
-            ...state.connectionPool,
+        set((state) => {
+          // 切换当前连接时，当前数据库必须跟着走，避免拿 A 连接的库去 B 连接上查
+          const belongsToActive = state.currentDatabase?.connectionId === connectionId
+          const fallback = state.databases.find(d => d.connectionId === connectionId) ?? null
+          return {
             activeConnectionId: connectionId,
-          },
-        })),
+            connectionPool: {
+              ...state.connectionPool,
+              activeConnectionId: connectionId,
+            },
+            currentDatabase: belongsToActive ? state.currentDatabase : fallback,
+          }
+        }),
 
       getActiveConnection: () => {
         const state = get()
@@ -260,6 +286,17 @@ export const useAppStore = create<AppState>()(
           currentDatabase: state.currentDatabase?.connectionId === connectionId && state.currentDatabase?.path === dbPath
             ? null
             : state.currentDatabase,
+        })),
+
+      updateDatabaseTables: (connectionId, dbPath, tables) =>
+        set((state) => ({
+          databases: state.databases.map(d =>
+            d.connectionId === connectionId && d.path === dbPath ? { ...d, tables } : d
+          ),
+          currentDatabase:
+            state.currentDatabase?.connectionId === connectionId && state.currentDatabase?.path === dbPath
+              ? { ...state.currentDatabase, tables }
+              : state.currentDatabase,
         })),
 
       setSelectedTable: (table) =>

@@ -1,0 +1,121 @@
+/* ===========================================================
+   左侧导航栏 —— 机架导轨
+   只作用于 .app-rail，沿用全局中性色阶与信号青强调色
+   =========================================================== */
+
+.app-rail {
+  width: 64px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 8px;
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+}
+
+/* 品牌标记：细边框方牌 + 单色图形，不做渐变与投影 */
+.rail-logo {
+  width: 32px;
+  height: 32px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 20px;
+}
+
+.rail-spacer {
+  flex: 1;
+}
+
+.rail-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 8px 2px;
+}
+
+/* 导航项：52px 高，图标在上标签在下，选中靠面层 + 左侧 2px 标记 */
+.rail-item {
+  position: relative;
+  width: 100%;
+  height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  /* 未选中用次级文字色，保证浅色下 11px 也够对比度 */
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rail-item:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rail-item[data-active="true"] {
+  background: var(--selected);
+  color: var(--text);
+  /* 左侧直角，与导轨标记连成一体；右侧保持圆角 */
+  border-radius: 0 8px 8px 0;
+}
+
+.rail-item[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+}
+
+.rail-item[data-active="true"] svg {
+  color: var(--accent);
+}
+
+.rail-item:disabled {
+  color: var(--text-muted);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.rail-item:disabled:hover {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.rail-label {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
+.rail-item[data-active="true"] .rail-label {
+  font-weight: 500;
+}
+
+/* 焦点环保持在色阶内，不铺大范围发光 */
+.app-rail .rail-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: none;
+}

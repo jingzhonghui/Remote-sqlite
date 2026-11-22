@@ -81,7 +81,7 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
               onClick={() => setActiveTab('general')}
               className={`flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-all ${
                 activeTab === 'general'
-                  ? 'bg-accent text-white'
+                  ? 'bg-accent-solid text-white'
                   : 'text-text-muted hover:text-text'
               }`}
             >
@@ -91,7 +91,7 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
               onClick={() => setActiveTab('ai')}
               className={`flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-all flex items-center justify-center gap-2 ${
                 activeTab === 'ai'
-                  ? 'bg-accent text-white'
+                  ? 'bg-accent-solid text-white'
                   : 'text-text-muted hover:text-text'
               }`}
             >
@@ -125,7 +125,7 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                       {/* Icon */}
                       <div className={`w-14 h-14 rounded-xl flex items-center justify-center mb-3 transition-all ${
                         theme === option.value
-                          ? 'bg-accent text-white'
+                          ? 'bg-accent-solid text-white'
                           : 'bg-panel'
                       }`}
                       style={theme === option.value ? { boxShadow: '0 2px 8px rgba(124, 106, 247, 0.4)' } : {}}>
@@ -173,7 +173,7 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                           onClick={() => setFontSize(option.value)}
                           className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                             fontSize === option.value
-                              ? 'bg-accent text-white'
+                              ? 'bg-accent-solid text-white'
                               : 'text-text-muted hover:bg-hover'
                           }`}
                         >
@@ -227,7 +227,7 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                      aiConfig.enabled ? 'bg-accent text-white' : 'bg-panel text-text-muted'
+                      aiConfig.enabled ? 'bg-accent-solid text-white' : 'bg-panel text-text-muted'
                     }`}>
                       <Bot className="w-5 h-5" />
                     </div>
@@ -266,7 +266,7 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                               onClick={() => setAIConfig({ provider: option.value })}
                               className={`py-2 px-3 rounded-lg text-sm font-medium transition-all ${
                                 aiConfig.provider === option.value
-                                  ? 'bg-accent text-white'
+                                  ? 'bg-accent-solid text-white'
                                   : 'neu-btn text-text'
                               }`}
                             >
@@ -324,7 +324,7 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                                 onClick={() => setAIConfig({ model })}
                                 className={`py-2 px-3 rounded-lg text-sm font-medium transition-all text-left ${
                                   aiConfig.model === model
-                                    ? 'bg-accent text-white'
+                                    ? 'bg-accent-solid text-white'
                                     : 'neu-btn text-text'
                                 }`}
                               >

@@ -9,6 +9,8 @@ import { Splitter } from '../components/ResizablePanel'
 import { Tooltip } from '../components/Tooltip'
 import FileBrowser from '../components/FileBrowser'
 import ContextMenu from '../components/ContextMenu'
+import { basename } from '../utils/path'
+import { LOCAL_CONNECTION_ID } from '../types'
 import type { DesignerTab } from '../types'
 
 // 定义排序状态
@@ -112,6 +114,9 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   
   // 过滤当前连接的数据库
   const currentConnectionDatabases = databases.filter(db => db.connectionId === activeConnectionId)
+
+  // 当前是否为本地文件模式
+  const isLocalMode = activeConnection?.kind === 'local'
 
   // 获取当前活动的标签页
   const activeTab = openTabs.find(tab => tab.id === activeTabId)
@@ -266,7 +271,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       clearTimeout(timeoutId)
       
       if (result.success) {
-        const dbName = dbPath.split('/').pop() || dbPath
+        const dbName = basename(dbPath.trim())
         const newDb = {
           path: dbPath.trim(),
           name: dbName,
@@ -428,7 +433,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   // 根据路径加载数据库
   const loadDatabaseWithPath = async (path: string) => {
     if (!activeConnection) {
-      setDbPathError('SSH连接已断开，请重新连接')
+      setDbPathError(isLocalMode ? '本地模式不可用' : 'SSH连接已断开，请重新连接')
       return
     }
     
@@ -447,7 +452,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       clearTimeout(timeoutId)
       
       if (result.success) {
-        const dbName = path.split('/').pop() || path
+        const dbName = basename(path)
         const newDb = {
           path,
           name: dbName,
@@ -471,7 +476,18 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     }
   }
 
-  // 切换行选中状态
+  // 浏览按钮：本地模式走系统文件对话框，远程模式走 SSH 文件浏览器
+  const handleBrowse = async () => {
+    if (isLocalMode) {
+      const result = await window.electronAPI.file.openSqliteFile()
+      if (result.success && result.paths.length > 0) {
+        setDbPath(result.paths[0])
+        setDbPathError('')
+      }
+      return
+    }
+    setShowFileBrowser(true)
+  }
   const toggleRowSelection = (rowKey: string) => {
     if (!activeTab) return
     setOpenTabs(prev => prev.map(tab => {
@@ -1110,7 +1126,12 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
                     <span className="truncate" title={db.path}>{db.name}</span>
                   </button>
                   <button
-                    onClick={() => removeDatabase(db.connectionId, db.path)}
+                    onClick={() => {
+                      removeDatabase(db.connectionId, db.path)
+                      if (db.connectionId === LOCAL_CONNECTION_ID) {
+                        window.electronAPI.sqlite.closeLocal(db.path).catch(() => {})
+                      }
+                    }}
                     className="p-1 text-text-muted hover:text-error hover:bg-hover rounded"
                     title="关闭数据库"
                   >
@@ -1316,7 +1337,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
               >
                 <Filter className="w-3.5 h-3.5" />
                 {activeTab && activeTab.columnFilters.length > 0 && (
-                  <span className="absolute -top-1 -right-1 px-1 py-0.5 bg-accent text-white text-[10px] rounded-full min-w-[16px] text-center leading-none">
+                  <span className="absolute -top-1 -right-1 px-1 py-0.5 bg-accent-solid text-white text-[10px] rounded-full min-w-[16px] text-center leading-none">
                     {activeTab.columnFilters.length}
                   </span>
                 )}
@@ -1599,7 +1620,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
                       }
                     }}
                     disabled={!activeTab || (!['isNull', 'isNotNull'].includes(filterOperator) && !filterValue.trim())}
-                    className="px-2 py-1 text-xs bg-accent text-white rounded hover:bg-accent/90 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="px-2 py-1 text-xs bg-accent-solid text-white rounded hover:bg-accent-solid/90 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     + 添加
                   </button>
@@ -1676,17 +1697,17 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
                   value={dbPath}
                   onChange={(e) => { setDbPath(e.target.value); setDbPathError('') }}
                   onKeyDown={(e) => e.key === 'Enter' && loadDatabase()}
-                  placeholder="/path/to/database.db 或点击浏览选择"
+                  placeholder={isLocalMode ? 'C:\\data\\app.db' : '/path/to/database.db'}
                   className="flex-1"
                   autoFocus
                 />
                 <button
-                  onClick={() => setShowFileBrowser(true)}
+                  onClick={handleBrowse}
                   disabled={!activeConnection}
                   className="px-3 py-2 bg-hover hover:bg-hover/80 rounded text-xs font-medium text-text-dim hover:text-text transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
-                  title="浏览远程文件"
+                  title={isLocalMode ? '选择本地文件' : '浏览远程文件'}
                 >
-                  <FolderTree className="w-4 h-4" />
+                  {isLocalMode ? <FolderOpen className="w-4 h-4" /> : <FolderTree className="w-4 h-4" />}
                   浏览
                 </button>
               </div>
@@ -1698,7 +1719,9 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
               )}
             </div>
             <p className="text-[10px] text-text-muted">
-              请输入远程服务器上的 SQLite 数据库文件路径，例如：/home/user/data/myapp.db，或点击"浏览"按钮选择文件
+              {isLocalMode
+                ? '选择本机的 SQLite 文件，或直接粘贴完整路径，例如：C:\\data\\app.db'
+                : '请输入远程服务器上的 SQLite 数据库文件路径，例如：/home/user/data/myapp.db，或点击"浏览"按钮选择文件'}
             </p>
           </div>
 
@@ -1712,7 +1735,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
             <button
               onClick={loadDatabase}
               disabled={loadingTables || !dbPath.trim()}
-              className="px-4 py-2 bg-accent text-white rounded text-xs hover:bg-accent/90 disabled:opacity-50 flex items-center gap-2"
+              className="px-4 py-2 bg-accent-solid text-white rounded text-xs hover:bg-accent-solid/90 disabled:opacity-50 flex items-center gap-2"
             >
               {loadingTables && <Loader2 className="w-3 h-3 animate-spin" />}
               确定
@@ -1778,7 +1801,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
             <button
               onClick={executeExport}
               disabled={exporting}
-              className="px-4 py-2 bg-accent text-white rounded-xl text-xs font-medium transition-all neu-btn-primary disabled:opacity-50 flex items-center gap-2"
+              className="px-4 py-2 bg-accent-solid text-white rounded-xl text-xs font-medium transition-all neu-btn-primary disabled:opacity-50 flex items-center gap-2"
             >
               {exporting && <Loader2 className="w-3 h-3 animate-spin" />}
               {exporting ? '导出中...' : '导出'}

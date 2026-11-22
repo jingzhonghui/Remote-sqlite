@@ -1,4 +1,12 @@
 import { SSHService } from './sshService'
+import { LocalSQLiteService } from './localSqliteService'
+
+/** 本地文件连接的固定 id，与渲染层的伪连接保持一致 */
+export const LOCAL_CONNECTION_ID = 'local'
+
+export function isLocalConnection(connectionId: string): boolean {
+  return connectionId === LOCAL_CONNECTION_ID
+}
 
 export interface ColumnInfo {
   cid: number
@@ -19,9 +27,15 @@ export interface IndexInfo {
 
 export class SQLiteService {
   private sshService: SSHService
+  private localService: LocalSQLiteService
 
-  constructor(sshService: SSHService) {
+  constructor(sshService: SSHService, localService: LocalSQLiteService) {
     this.sshService = sshService
+    this.localService = localService
+  }
+
+  getLocalService(): LocalSQLiteService {
+    return this.localService
   }
 
   async execute(connectionId: string, dbPath: string, sql: string): Promise<{ 
@@ -29,6 +43,10 @@ export class SQLiteService {
     affectedRows?: number
     message?: string 
   }> {
+    if (isLocalConnection(connectionId)) {
+      return this.localService.execute(dbPath, sql)
+    }
+
     try {
       // 使用 here-doc 传递 SQL，避免所有 shell 转义问题
       const command = `sqlite3 '${dbPath.replace(/'/g, "'\\''")}' <<'EOSQL'\n${sql}\nEOSQL`
@@ -65,6 +83,10 @@ export class SQLiteService {
     rows: any[]
     message?: string
   }> {
+    if (isLocalConnection(connectionId)) {
+      return this.localService.query(dbPath, sql)
+    }
+
     try {
       // 使用 here-doc 方式传递 SQL，避免 shell 引号转义问题
       // 这样可以正确处理 SQL 中包含的单引号、双引号等特殊字符

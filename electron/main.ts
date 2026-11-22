@@ -1,9 +1,10 @@
-import { app, BrowserWindow, ipcMain, Menu } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, dialog } from 'electron'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import crypto from 'crypto'
 import { SSHService } from './services/sshService'
 import { SQLiteService } from './services/sqliteService'
+import { LocalSQLiteService } from './services/localSqliteService'
 import { initializeAI, registerAIIPC } from './ai'
 
 // 为 LangChain 提供全局 crypto 对象
@@ -18,7 +19,8 @@ const __dirname = path.dirname(__filename)
 let mainWindow: BrowserWindow | null = null
 let popoutWindow: BrowserWindow | null = null
 const sshService = new SSHService()
-const sqliteService = new SQLiteService(sshService)
+const localSqliteService = new LocalSQLiteService()
+const sqliteService = new SQLiteService(sshService, localSqliteService)
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -93,6 +95,28 @@ function setupIPC() {
     return sqliteService.getIndexes(connectionId, dbPath, tableName)
   })
 
+  // 本地文件选择
+  ipcMain.handle('dialog:open-sqlite-file', async () => {
+    const result = await dialog.showOpenDialog(mainWindow ?? undefined as any, {
+      title: '打开 SQLite 数据库',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'SQLite 数据库', extensions: ['db', 'sqlite', 'sqlite3', 'db3'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    })
+    if (result.canceled || result.filePaths.length === 0) {
+      return { success: false, paths: [] as string[] }
+    }
+    return { success: true, paths: result.filePaths }
+  })
+
+  // 关闭本地数据库句柄
+  ipcMain.handle('sqlite:close-local', async (_, dbPath: string) => {
+    localSqliteService.close(dbPath)
+    return { success: true }
+  })
+
   // 远程文件浏览
   ipcMain.handle('ssh:list-directory', async (_, connectionId, dirPath) => {
     return sshService.listDirectory(connectionId, dirPath)
@@ -160,7 +184,7 @@ Menu.setApplicationMenu(null)
 app.whenReady().then(() => {
   createWindow()
   setupIPC()
-  
+
   // 初始化 AI 模块
   initializeAI(sqliteService, sshService)
 
@@ -180,4 +204,5 @@ app.on('window-all-closed', () => {
 // 清理资源
 app.on('before-quit', async () => {
   await sshService.disconnectAll()
+  localSqliteService.closeAll()
 })

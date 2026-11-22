@@ -493,7 +493,7 @@ export default function AIAssistantPanel({ isOpen: _isOpen, onClose }: AIAssista
             <button
               onClick={handleSend}
               disabled={!input.trim() || !hasDatabase || isGenerating}
-              className="absolute right-2 bottom-2 p-2 rounded-lg bg-accent text-white hover:bg-accent/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="absolute right-2 bottom-2 p-2 rounded-lg bg-accent-solid text-white hover:bg-accent-solid/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {isGenerating ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

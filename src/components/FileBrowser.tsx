@@ -245,7 +245,7 @@ export default function FileBrowser({ isOpen, connectionId, initialPath = '~', o
               <p className="text-xs">{error}</p>
               <button
                 onClick={() => loadDirectory(currentPath)}
-                className="mt-3 px-3 py-1.5 text-xs bg-accent text-white rounded hover:bg-accent/90"
+                className="mt-3 px-3 py-1.5 text-xs bg-accent-solid text-white rounded hover:bg-accent-solid/90"
               >
                 重试
               </button>
@@ -315,7 +315,7 @@ export default function FileBrowser({ isOpen, connectionId, initialPath = '~', o
             <button
               onClick={handleSelect}
               disabled={!selectedItem?.isDbFile}
-              className="px-4 py-2 text-xs bg-accent text-white rounded-lg hover:bg-accent/90 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 transition-all"
+              className="px-4 py-2 text-xs bg-accent-solid text-white rounded-lg hover:bg-accent-solid/90 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 transition-all"
             >
               <Check className="w-3.5 h-3.5" />
               选择此文件

@@ -108,8 +108,12 @@ GitHub Actions 工作流 (`.github/workflows/release.yml`):
 ## 常见陷阱
 
 1. **preload 路径错误**: 必须使用 `preload.mjs`，不是 `preload.cjs` 或 `preload.js`
-2. **开发模式端口**: Vite 默认使用 5173，如被占用会自动切换到 5174
-3. **原生模块**: 不要尝试打包 ssh2 等原生模块，保持 external 配置
+2. **开发模式端口**: 端口改为 5280（`vite.config.ts` 的 `server.port`）。5173 落在 Windows Hyper-V/WinNAT 保留段 5161-5260 内，会报 `EACCES: permission denied`
+3. **原生模块**: 不要尝试打包 ssh2、better-sqlite3 等原生模块，保持 external 配置
+4. **better-sqlite3 需要 Electron ABI 的预编译包**:
+   - 版本锁 `11.10.0`（v12+ 只提供 Electron 29 及以上 ABI；v13 要求 Node 22，在 Electron 28 上加载会直接崩溃）
+   - `postinstall` 会执行 `scripts/install-sqlite-prebuild.mjs`，用 `prebuild-install --runtime=electron` 下载与当前 Electron 匹配的二进制；装完若本地库报「加载失败」，手动跑一次该脚本
+   - 本机没有 MSVC，不要指望 `node-gyp rebuild`
 
 ## 文档参考
 

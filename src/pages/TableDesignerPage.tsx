@@ -5,6 +5,7 @@ import {
   X, Eye, Loader2, Database, Table2, FileSpreadsheet, AlertCircle
 } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
+import { basename } from '../utils/path'
 import type { ColumnDefinition, ForeignKeyDefinition, IndexDefinition } from '../types'
 
 const DATA_TYPES = [
@@ -198,7 +199,7 @@ function TableCreateEditor() {
         try {
           const tablesResult = await window.electronAPI.sqlite.getTables(conn.id, currentDatabase.path)
           if (tablesResult.success) {
-            const dbName = currentDatabase.path.split('/').pop() || currentDatabase.path
+            const dbName = basename(currentDatabase.path)
             addDatabase({
               path: currentDatabase.path,
               name: dbName,

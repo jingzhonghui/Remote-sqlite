@@ -20,6 +20,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('sqlite:get-table-info', connectionId, dbPath, tableName),
     getIndexes: (connectionId: string, dbPath: string, tableName: string) => 
       ipcRenderer.invoke('sqlite:get-indexes', connectionId, dbPath, tableName),
+    closeLocal: (dbPath: string) => ipcRenderer.invoke('sqlite:close-local', dbPath),
+  },
+  // 本地文件
+  file: {
+    openSqliteFile: () => ipcRenderer.invoke('dialog:open-sqlite-file'),
   },
   // AI 助手
   ai: {
@@ -136,6 +141,10 @@ declare global {
         getTables: (connectionId: string, dbPath: string) => Promise<{ success: boolean; tables: string[]; message?: string }>
         getTableInfo: (connectionId: string, dbPath: string, tableName: string) => Promise<{ success: boolean; columns: any[]; message?: string }>
         getIndexes: (connectionId: string, dbPath: string, tableName: string) => Promise<{ success: boolean; indexes: any[]; message?: string }>
+        closeLocal: (dbPath: string) => Promise<{ success: boolean }>
+      }
+      file: {
+        openSqliteFile: () => Promise<{ success: boolean; paths: string[] }>
       }
       ai: {
         getConfig: () => Promise<AIConfig>

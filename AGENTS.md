@@ -2,121 +2,154 @@
 
 ## 项目概述
 
-跨平台桌面应用，通过 SSH 直接操作远程服务器上的 SQLite 数据库，无需下载数据库文件。
+跨平台桌面应用，通过 SSH 直接操作远程服务器上的 SQLite 数据库，无需下载数据库文件。同时支持直接打开本地 SQLite 文件。
 
-**技术栈**: Electron 28 + React 18 + TypeScript + Vite 5 + Tailwind CSS + Zustand + ssh2 + Monaco Editor
+**技术栈**: Tauri 2.12 + Rust（后端）+ React 18 + TypeScript + Vite 5 + Tailwind CSS + Zustand + Monaco Editor
+
+> 版本 0.9.0 起由 Electron + ssh2 + better-sqlite3 迁移到 Tauri 2 + russh + rusqlite。
+> Electron 实现保留在 git 历史中（0.9.0 之前的提交），当前 `electron/` 目录已删除。
 
 ## 目录结构
 
 ```
 remote-sqlite/
-|                         # 源码根目录
-├── electron/                 # Electron 主进程
-│   ├── main.ts              # 主入口、窗口创建、IPC 处理器
-│   ├── preload.ts           # 预加载脚本（contextBridge）
-│   └── services/            # SSH/SQLite 服务层
-├── src/                     # 渲染进程 (React)
-│   ├── components/          # React 组件
-│   ├── pages/               # 页面组件
-│   │   ├── ConnectionPage.tsx
-│   │   ├── DatabasePage.tsx
-│   │   ├── SqlEditorPage.tsx
-│   │   └── TableDesignerPage.tsx
-│   ├── stores/              # Zustand 状态管理
-│   └── types/               # TypeScript 类型定义
+├── src-tauri/                # Tauri 主进程（Rust）
+│   ├── Cargo.toml
+│   ├── tauri.conf.json       # 窗口/打包/CSP 配置
+│   ├── capabilities/         # Tauri 权限声明
+│   └── src/
+│       ├── main.rs           # 二进制入口
+│       ├── lib.rs            # Builder、插件注册、command 注册
+│       ├── commands.rs       # 全部 #[tauri::command]
+│       ├── state.rs          # AppState（连接池、AI 会话、popout 句柄）
+│       ├── error.rs          # AppError / AppResult
+│       └── services/
+│           ├── ssh.rs            # russh：连接池、命令执行、目录浏览
+│           ├── sqlite.rs         # 本地 rusqlite + 远程 sqlite3 -json
+│           ├── split_statements.rs
+│           ├── paging.rs         # 结果集分页
+│           ├── store.rs          # 配置与连接持久化
+│           └── ai/               # AI 助手（llm / agent / tools / safety / analytics ...）
+├── src/                      # 渲染进程 (React)
+│   ├── lib/bridge/index.ts   # ⭐ 注入 window.electronAPI 的兼容层
+│   ├── components/
+│   ├── pages/                # ConnectionPage / DatabasePage / SqlEditorPage / TableDesignerPage
+│   ├── stores/               # Zustand 状态管理
+│   ├── styles/               # 按页面拆分的 CSS
+│   └── types/
 ├── package.json
 ├── vite.config.ts
-└── docs/                         # 文档目录
+└── docs/                     # 文档目录
 ```
 
 ## 开发命令
 
 ```bash
-
-# 开发模式（启动 Vite + Electron）
+# 前端 dev server（端口 5280）
 pnpm run dev
 
-# 仅构建 Web 部分
+# 仅构建前端（产出 dist/）
 pnpm run build
 
-# Electron 开发模式（先 build 再启动 Electron）
-pnpm run electron:dev
+# 类型检查（不产出文件）
+pnpm run typecheck
 
-# 打包 Electron 应用
-pnpm run electron:build
+# 启动 Tauri 开发模式（自动拉起 dev server）
+pnpm run tauri:dev
+
+# 打包当前平台
+pnpm run tauri:build
 
 # 平台特定打包
-pnpm run electron:build:win      # Windows zip
-pnpm run electron:build:win:all  # Windows nsis + zip
-pnpm run electron:build:linux    # Linux AppImage + deb + rpm
+pnpm run tauri:build:win      # NSIS 安装包
+pnpm run tauri:build:linux    # AppImage + deb + rpm
 ```
 
 ## 关键配置
 
 ### Vite 配置 (`vite.config.ts`)
 
-- 使用 `vite-plugin-electron/simple` 简化配置
-- **preload 脚本输出**: 由于 `package.json` 设置了 `"type": "module"`，preload 构建为 `.mjs` 格式
-- **主进程入口**: `electron/main.ts` → `dist-electron/main.js`
-- **preload 入口**: `electron/preload.ts` → `dist-electron/preload.mjs`
+- 纯前端构建，不包含任何 Electron 插件
+- 开发端口 **5280**（5173 落在 Windows Hyper-V/WinNAT 保留段 5161–5260 内，会报 `EACCES`）
+- 产物 `dist/` 被 `tauri.conf.json` 的 `frontendDist` 引用
 
-### Electron 主进程 (`electron/main.ts`)
+### Tauri 配置 (`src-tauri/tauri.conf.json`)
 
-- 使用 ESM 模块，需手动创建 `__dirname`:
-  ```typescript
-  const __filename = fileURLToPath(import.meta.url)
-  const __dirname = path.dirname(__filename)
-  ```
-- **preload 路径**: `path.join(__dirname, 'preload.mjs')`（注意是 .mjs 不是 .cjs）
-- 必须启用 `contextIsolation: true`，禁用 `nodeIntegration: false`
+- `devUrl: http://localhost:5280`、`frontendDist: ../dist`
+- `beforeDevCommand: pnpm run dev`、`beforeBuildCommand: pnpm run build`
+- 窗口标签固定为 `main`；AI 悬浮窗由 `commands.rs::ai_open_popout` 动态创建（label `ai-popout`）
+- CSP 显式声明，`connect-src` 需放行 `ipc:` 与 `http://ipc.localhost`
 
-### 原生模块处理
+### 前端兼容层 (`src/lib/bridge/index.ts`)
 
-`ssh2` 依赖原生 C++ 模块，已在 `vite.config.ts` 中 external:
-```typescript
-external: ['ssh2', 'cpu-features', 'nan']
-```
+- 在 `src/main.tsx` 渲染前调用，把 `window.electronAPI` 挂到全局
+- 暴露四个命名空间：`ssh` / `sqlite` / `file` / `ai`，与原 Electron preload 的 API 形状保持一致
+- 后端 command 名与前端调用名**不需要相同**，映射集中在 bridge 内
 
 ## 架构要点
 
 ### IPC 通信
 
-- **preload.ts** 使用 `contextBridge.exposeInMainWorld('electronAPI', {...})` 暴露 API
-- **main.ts** 使用 `ipcMain.handle()` 注册处理器
-- **渲染进程**通过 `window.electronAPI` 访问主进程功能
+```
+React → window.electronAPI.sqlite.query() → bridge → invoke('sqlite_query') → commands.rs → SQLiteService → SSHService → 远程 sqlite3 -json
+```
+
+- Rust 命令通过 `#[tauri::command]` 注册，带 `tauri::State` 的 async 命令统一返回 `AppResult<T>`
+- **业务失败不抛 `Err`**，而是返回 `{ success: false, message }`，与前端既有判断逻辑对齐
 
 ### 状态管理
 
-- 使用 Zustand + persist 中间件
-- 持久化存储键名: `remote-sqlite-storage`
-- 持久化字段: `savedConnections`, `savedQueries`
+- Zustand + persist，存储键 `remote-sqlite-storage`，持久化 `savedConnections`、`savedQueries`
+- 配置（主题/字号/AI 设置）落盘在 Tauri 的 app config 目录
 
 ### 远程命令执行流程
 
-```
-GUI → window.electronAPI.sqlite.query() → IPC → main.ts → SQLiteService → SSHService.execCommand() → 远程 sqlite3 -json "SQL"
-```
+- `exec("sqlite3 -batch -json <path>")` → 写入 stdin → **必须 `eof()`** 才会开始执行
+- `affectedRows` 通过在同一个 stdin 里追加 `SELECT changes() AS __affected;` 实现；每次 exec 都是新进程，跨进程比较无效
+- 路径统一走 `ssh.rs::shell_quote_path`（先展开 `~` / `~user`，再单引号转义）
+
+### 分页
+
+- 仅对单条 `SELECT`/`WITH` 包裹：`SELECT * FROM (user_sql) LIMIT n OFFSET m`
+- total 用 `SELECT COUNT(*) AS __cnt FROM (user_sql)`
+- `PRAGMA` / `EXPLAIN` / 写操作原样执行，返回 `paged=false`
+- `page_size` 合法范围 1–1000
+
+### AI 助手
+
+- Rust 侧直连 OpenAI 兼容 API（`reqwest` + rustls），自建 ReAct 循环
+- 事件流顺序（前端 `useAIStore` 依赖）：`token → tool_start/tool_end → sql_result → analysis → confirmation_required → complete/error`
+- API Key 用 `keyring 3` 存系统凭据库，不可用时降级为明文 `api-key.json`
+- 危险 SQL 走 `ai_confirm`（唤醒 Rust 侧 `oneshot`）
 
 ## 发布流程
 
-GitHub Actions 工作流 (`.github/workflows/release.yml`):
-- 触发条件: 推送 `v*.*.*` 标签
-- 构建平台: Windows (exe/zip), Linux (AppImage/deb/rpm)
-- Node 版本: 24.14.1
-- 版本号从 tag 自动提取并写入 package.json
+GitHub Actions (`.github/workflows/release.yml`)：
+- 触发条件：推送 `v*.*.*` 标签
+- 使用 `tauri-apps/tauri-action@v0`
+- Windows：`windows-latest` + `--bundles nsis`
+- Linux：`ubuntu-22.04` + `--bundles appimage,deb,rpm`
+- 版本号从 tag 自动提取
 
 ## 常见陷阱
 
-1. **preload 路径错误**: 必须使用 `preload.mjs`，不是 `preload.cjs` 或 `preload.js`
-2. **开发模式端口**: 端口改为 5280（`vite.config.ts` 的 `server.port`）。5173 落在 Windows Hyper-V/WinNAT 保留段 5161-5260 内，会报 `EACCES: permission denied`
-3. **原生模块**: 不要尝试打包 ssh2、better-sqlite3 等原生模块，保持 external 配置
-4. **better-sqlite3 需要 Electron ABI 的预编译包**:
-   - 版本锁 `11.10.0`（v12+ 只提供 Electron 29 及以上 ABI；v13 要求 Node 22，在 Electron 28 上加载会直接崩溃）
-   - `postinstall` 会执行 `scripts/install-sqlite-prebuild.mjs`，用 `prebuild-install --runtime=electron` 下载与当前 Electron 匹配的二进制；装完若本地库报「加载失败」，手动跑一次该脚本
-   - 本机没有 MSVC，不要指望 `node-gyp rebuild`
+1. **裸 `cargo build` 产出的 exe 不能用**：没有注入前端产物，运行时会回退到 `devUrl`（localhost:5280）。验证必须用 `pnpm exec tauri build`。
+2. **cargo 需要 vcvars 环境**：`cl.exe` 不在默认 PATH。
+   ```bat
+   call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+   ```
+3. **`russh` 不能用默认特性**（默认 `aws-lc-rs` 需要 NASM）：
+   ```toml
+   russh = { version = "0.60", default-features = false, features = ["ring", "flate2", "rsa"] }
+   ```
+4. **全局 `.input` / `.select` 是 `width: 100%`**：需要固定宽度时用双类选择器（`.input.pill-add__val`）并加 `!important`，否则样式会被覆盖。
+5. **工具提示包装层不要写 `w-full`**：`Tooltip` 触发层若占满宽度，会把 flex 行内的标题挤压成竖排。
+6. **远端 sqlite3 3.45.1 的 `-json` 把 BLOB 输出为 `u0000uffffffff`**：非 `0x` 形式，与旧 Electron 版一致；需精确取值时改写 SQL 用 `quote(col)`。
+7. **统计内存不要按进程名**：`msedgewebview2.exe` 里有 Windows 系统自己的实例，必须按 `remote-sqlite.exe` 的进程树递归统计；清理时只 `taskkill /IM remote-sqlite.exe /T`。
 
 ## 文档参考
 
-- `docs/技术文档.md` - 详细技术架构和 API 规范
+- `docs/技术文档.md` - 技术架构说明
 - `docs/产品需求文档.md` - 功能需求清单
+- `.tmpwork/tauri-migration-plan.md` - Tauri 迁移方案（方案 A）
 - `README.md` - 用户级使用说明

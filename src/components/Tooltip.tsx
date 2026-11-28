@@ -65,7 +65,7 @@ export function Tooltip({ content, children, className = '' }: TooltipProps) {
     <>
       <div
         ref={triggerRef}
-        className={`inline-block w-full h-full cursor-default select-none ${className}`}
+        className={`inline-flex cursor-default select-none ${className}`}
         onMouseEnter={showTooltip}
         onMouseLeave={hideTooltip}
       >

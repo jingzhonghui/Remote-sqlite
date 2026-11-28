@@ -7,6 +7,15 @@ import { DEFAULT_AI_CONFIG } from '../types/ai'
 
 export type Theme = 'dark' | 'light'
 
+/** 跨页导航目标：tab 是目标页，其余字段是目标页可消费的上下文 */
+export interface NavTarget {
+  tab: 'connection' | 'database' | 'sql' | 'designer'
+  table?: string
+  connectionId?: string
+  path?: string
+  sql?: string
+}
+
 /**
  * 本地文件伪连接：让"打开的本地 .db"和远端库共用同一套 UI 与数据通路。
  * 它不需要登录，也不会被持久化，每次启动自动注入。
@@ -106,6 +115,11 @@ interface AppState {
   removeAISession: (sessionId: string) => void
   setCurrentAISessionId: (sessionId: string | null) => void
   clearAISessions: () => void
+
+  // 页面导航（跨页跳转，如「打开数据浏览」）
+  navigateTarget: NavTarget | null
+  navigate: (tab: NavTarget['tab'], payload?: Omit<NavTarget, 'tab'>) => void
+  consumeNavigate: () => void
 }
 
 export const useAppStore = create<AppState>()(
@@ -130,6 +144,8 @@ export const useAppStore = create<AppState>()(
       aiConfig: DEFAULT_AI_CONFIG,
       aiSessions: [],
       currentAISessionId: null,
+
+      navigateTarget: null,
 
       // Actions - 连接管理
       addConnection: (config) =>
@@ -440,6 +456,17 @@ export const useAppStore = create<AppState>()(
         set(() => ({
           aiSessions: [],
           currentAISessionId: null,
+        })),
+
+      // 跨页导航
+      navigate: (tab, payload) =>
+        set(() => ({
+          navigateTarget: { tab, ...(payload ?? {}) } as NavTarget,
+        })),
+
+      consumeNavigate: () =>
+        set(() => ({
+          navigateTarget: null,
         })),
     }),
     {

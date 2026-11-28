@@ -1,7 +1,9 @@
 /**
  * 聊天消息组件
  *
- * 渲染不同类型的消息：文本、SQL、结果、分析、错误
+ * 渲染不同类型的消息：文本（Markdown）、SQL、查询结果、数据分析、错误。
+ * 视觉走 `.msg*` 系列类名（见 styles/ai.css），SQL 代码块支持「执行 / 在编辑器中打开」，
+ * 通过 `useAppStore.navigate` 跳到 SQL 编辑器。
  */
 
 import { useState } from 'react'
@@ -15,9 +17,11 @@ import {
   AlertCircle,
   Terminal,
   BarChart3,
-  Table2
+  Table2,
 } from 'lucide-react'
-import type { ChatMessage } from '../../types/ai'
+import type { ChatMessage as ChatMessageModel } from '../../types/ai'
+import { SAFETY_CONFIG } from '../../types/ai'
+import { useAppStore } from '../../stores/useAppStore'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -29,84 +33,69 @@ interface StreamState {
   currentTool?: string
   isTyping: boolean
 }
-import { SAFETY_CONFIG } from '../../types/ai'
 
 interface ChatMessageProps {
-  message: ChatMessage
+  message: ChatMessageModel
   isLast?: boolean
   streamState?: StreamState
 }
 
 export function ChatMessage({ message, isLast, streamState }: ChatMessageProps) {
   const isUser = message.role === 'user'
-  const isStreaming = isLast && message.isStreaming
-  
+  const isStreaming = !!isLast && !!message.isStreaming
+
   return (
-    <div className={`flex gap-3 ${isUser ? 'flex-row-reverse' : ''}`}>
+    <div className={`msg ${isUser ? 'msg--user' : 'msg--ai'}`}>
       {/* 头像 */}
-      <div className={`flex-shrink-0 w-8 h-8 rounded-xl flex items-center justify-center ${
-        isUser
-          ? 'bg-accent-solid text-white'
-          : 'bg-accent/10 text-accent'
-      }`}>
-        {isUser ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
+      <div className={`msg__avatar ${isUser ? 'msg__avatar--user' : 'msg__avatar--ai'}`}>
+        {isUser ? <User size={12} /> : <Bot size={12} />}
       </div>
-      
+
       {/* 消息内容 */}
-      <div className={`flex-1 max-w-[85%] ${isUser ? 'text-right' : ''}`}>
-        <div className={`inline-block text-left ${
-          isUser 
-            ? 'bg-accent-solid text-white px-4 py-2 rounded-2xl rounded-tr-sm' 
-            : ''
-        }`}>
-          {isUser ? (
-            <p className="text-sm whitespace-pre-wrap">{message.content}</p>
-          ) : (
-            <div className="space-y-2">
-              {/* 根据消息类型渲染不同内容 */}
-              {message.type === 'text' && (
-                <TextMessage 
-                  content={message.content} 
-                  isStreaming={isStreaming}
-                  streamText={streamState?.text}
-                />
-              )}
-              
-              {message.type === 'sql' && message.sql && (
-                <SQLMessage sql={message.sql} content={message.content} />
-              )}
-              
-              {message.type === 'result' && message.result && (
-                <ResultMessage result={message.result} />
-              )}
-              
-              {message.type === 'analysis' && message.analysis && (
-                <AnalysisMessage analysis={message.analysis} />
-              )}
-              
-              {message.type === 'error' && (
-                <ErrorMessage content={message.content} />
-              )}
-            </div>
-          )}
-        </div>
-        
-        {/* 时间戳 */}
-        <p className="text-[10px] text-text-muted mt-1">
-          {new Date(message.timestamp).toLocaleTimeString()}
-        </p>
+      <div className="msg__body">
+        {isUser ? (
+          <div className="msg__bubble msg__bubble--user">{message.content}</div>
+        ) : (
+          <div className="msg__stack">
+            {message.type === 'text' && (
+              <TextMessage
+                content={message.content}
+                isStreaming={isStreaming}
+                streamText={streamState?.text}
+              />
+            )}
+
+            {message.type === 'sql' && message.sql && (
+              <SQLMessage sql={message.sql} content={message.content} />
+            )}
+
+            {message.type === 'result' && message.result && (
+              <ResultMessage result={message.result} />
+            )}
+
+            {message.type === 'analysis' && message.analysis && (
+              <AnalysisMessage analysis={message.analysis} />
+            )}
+
+            {message.type === 'error' && (
+              <ErrorMessage content={message.content} />
+            )}
+          </div>
+        )}
+
+        <p className="msg__time mono">{new Date(message.timestamp).toLocaleTimeString()}</p>
       </div>
     </div>
   )
 }
 
 /**
- * 文本消息（支持 Markdown 渲染）
+ * 文本消息（Markdown 渲染）
  */
 function TextMessage({
   content,
   isStreaming,
-  streamText
+  streamText,
 }: {
   content: string
   isStreaming?: boolean
@@ -115,7 +104,7 @@ function TextMessage({
   const displayText = isStreaming ? streamText || content : content
 
   return (
-    <div className="text-sm text-text markdown-body">
+    <div className="msg__text md">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeHighlight]}
@@ -127,195 +116,113 @@ function TextMessage({
 
             if (isInline) {
               return (
-                <code className="px-1.5 py-0.5 rounded bg-code text-accent text-xs font-mono" {...props}>
+                <code className="inline-code" {...props}>
                   {children}
                 </code>
               )
             }
 
-            return (
-              <CodeBlock
-                code={codeStr}
-                language={match ? match[1] : ''}
-              />
-            )
+            return <CodeBlock code={codeStr} language={match ? match[1] : ''} />
           },
           pre({ children }) {
             return <>{children}</>
           },
-          p({ children }) {
-            return <p className="mb-2 last:mb-0 leading-relaxed">{children}</p>
-          },
-          ul({ children }) {
-            return <ul className="list-disc pl-5 mb-2 space-y-1">{children}</ul>
-          },
-          ol({ children }) {
-            return <ol className="list-decimal pl-5 mb-2 space-y-1">{children}</ol>
-          },
-          li({ children }) {
-            return <li className="leading-relaxed">{children}</li>
-          },
-          h1({ children }) {
-            return <h1 className="text-lg font-bold mb-2 mt-3 text-text">{children}</h1>
-          },
-          h2({ children }) {
-            return <h2 className="text-base font-bold mb-2 mt-3 text-text">{children}</h2>
-          },
-          h3({ children }) {
-            return <h3 className="text-sm font-bold mb-1 mt-2 text-text">{children}</h3>
-          },
-          strong({ children }) {
-            return <strong className="font-semibold text-text">{children}</strong>
-          },
           table({ children }) {
             return (
-              <div className="overflow-x-auto mb-2 rounded-xl border border-border">
-                <table className="w-full text-sm">{children}</table>
+              <div className="msg__code">
+                <table>{children}</table>
               </div>
             )
-          },
-          thead({ children }) {
-            return <thead className="bg-panel">{children}</thead>
-          },
-          th({ children }) {
-            return <th className="px-3 py-2 text-left text-xs font-medium text-text-dim border-b border-border">{children}</th>
-          },
-          td({ children }) {
-            return <td className="px-3 py-2 text-text text-xs border-b border-border">{children}</td>
-          },
-          blockquote({ children }) {
-            return (
-              <blockquote className="border-l-2 border-accent pl-3 py-1 mb-2 text-text-muted italic">
-                {children}
-              </blockquote>
-            )
-          },
-          hr() {
-            return <hr className="my-3 border-border" />
           },
         }}
       >
         {displayText}
       </ReactMarkdown>
-      {isStreaming && (
-        <span className="inline-block w-2 h-4 bg-accent ml-1 animate-pulse" />
-      )}
+      {isStreaming && <span className="msg__caret" />}
     </div>
   )
 }
 
 /**
- * 代码块组件
+ * Markdown 里的代码块
  */
 function CodeBlock({ code, language }: { code: string; language?: string }) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(code)
+    void navigator.clipboard.writeText(code)
     setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    setTimeout(() => setCopied(false), 1600)
   }
 
   const isSQL = language === 'sql' || language === ''
 
   return (
-    <div className="my-2 rounded-xl overflow-hidden border border-border">
-      <div className="flex items-center justify-between px-3 py-2 bg-code">
-        <div className="flex items-center gap-2">
-          <Terminal className="w-4 h-4 text-text-muted" />
-          <span className="text-xs text-text-muted">{language || 'code'}</span>
-          {isSQL && (
-            <span className="px-2 py-0.5 rounded-full bg-green-500/10 text-green-500 text-xs">
-              SQL
-            </span>
-          )}
+    <div className="msg__code">
+      <div className="msg__code-head">
+        <span className="mono">{language || 'code'}</span>
+        <div className="msg__code-ops">
+          {isSQL && <span className="tag tag--accent">SQL</span>}
+          <button type="button" onClick={handleCopy} className="icon-btn icon-btn--xs" title="复制">
+            {copied ? <Check size={11} /> : <Copy size={11} />}
+          </button>
         </div>
-        <button
-          onClick={handleCopy}
-          className="p-1 rounded hover:bg-hover text-text-muted hover:text-text transition-colors"
-          title="复制"
-        >
-          {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-        </button>
       </div>
-      <pre className="p-3 overflow-x-auto bg-code/50">
-        <code className="text-sm text-text font-mono whitespace-pre">{code}</code>
+      <pre>
+        <code className="whitespace-pre">{code}</code>
       </pre>
     </div>
   )
 }
-
 
 /**
  * SQL 消息（带代码块和操作按钮）
  */
 function SQLMessage({ sql, content }: { sql: string; content: string }) {
   const [copied, setCopied] = useState(false)
-  
+  const navigate = useAppStore(s => s.navigate)
+
   const handleCopy = () => {
-    navigator.clipboard.writeText(sql)
+    void navigator.clipboard.writeText(sql)
     setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    setTimeout(() => setCopied(false), 1600)
   }
-  
+
   const handleExecute = () => {
-    // TODO: 执行 SQL
-    console.log('执行 SQL:', sql)
+    navigate('sql', { sql })
   }
-  
+
   const handleEdit = () => {
-    // TODO: 在编辑器中打开
-    console.log('编辑 SQL:', sql)
+    navigate('sql', { sql })
   }
-  
+
   return (
-    <div className="space-y-2">
-      {/* 说明文本 */}
-      {content && (
-        <p className="text-sm text-text">{content}</p>
-      )}
-      
-      {/* SQL 代码块 */}
-      <div className="bg-code rounded-xl overflow-hidden">
-        {/* 头部 */}
-        <div className="flex items-center justify-between px-3 py-2 bg-border/30">
-          <div className="flex items-center gap-2">
-            <Terminal className="w-4 h-4 text-text-muted" />
-            <span className="text-xs text-text-muted">SQL</span>
-            <span className="px-2 py-0.5 rounded-full bg-green-500/10 text-green-500 text-xs">
-              {SAFETY_CONFIG.safe.label}
-            </span>
-          </div>
-          <button
-            onClick={handleCopy}
-            className="p-1 rounded hover:bg-hover text-text-muted hover:text-text transition-colors"
-            title="复制"
-          >
-            {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+    <div className="msg__stack">
+      {content && <p className="msg__text">{content}</p>}
+
+      <div className="msg__code">
+        <div className="msg__code-head">
+          <span className="msg__code-ops">
+            <Terminal size={11} />
+            <span className="mono">SQL</span>
+            <span className="tag tag--accent">{SAFETY_CONFIG.safe.label}</span>
+          </span>
+          <button type="button" onClick={handleCopy} className="icon-btn icon-btn--xs" title="复制">
+            {copied ? <Check size={11} /> : <Copy size={11} />}
           </button>
         </div>
-        
-        {/* 代码 */}
-        <div className="p-3 overflow-x-auto">
-          <code className="text-sm text-text font-mono whitespace-pre">
-            {sql}
-          </code>
-        </div>
-        
-        {/* 操作按钮 */}
-        <div className="flex gap-2 px-3 py-2 bg-border/30">
-          <button
-            onClick={handleExecute}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-accent-solid text-white text-xs hover:bg-accent-solid/90 transition-colors"
-          >
-            <Play className="w-3 h-3" />
+
+        <pre>
+          <code className="whitespace-pre">{sql}</code>
+        </pre>
+
+        <div className="msg__code-head msg__code-head--foot">
+          <button type="button" className="btn btn--primary btn--xs" onClick={handleExecute}>
+            <Play size={11} />
             执行
           </button>
-          <button
-            onClick={handleEdit}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-panel text-text text-xs hover:bg-hover transition-colors"
-          >
-            <FileEdit className="w-3 h-3" />
+          <button type="button" className="btn btn--ghost btn--xs" onClick={handleEdit}>
+            <FileEdit size={11} />
             在编辑器中打开
           </button>
         </div>
@@ -330,63 +237,58 @@ function SQLMessage({ sql, content }: { sql: string; content: string }) {
 function ResultMessage({ result }: { result: any }) {
   if (!result.success) {
     return (
-      <div className="p-3 rounded-xl bg-red-500/10 text-red-500 text-sm">
-        <div className="flex items-center gap-2">
-          <AlertCircle className="w-4 h-4" />
-          <span>执行失败</span>
-        </div>
-        {result.message && (
-          <p className="mt-1 text-xs">{result.message}</p>
-        )}
+      <div className="msg__bubble msg__bubble--error">
+        <span className="msg__code-ops">
+          <AlertCircle size={12} />
+          执行失败
+        </span>
+        {result.message && <p className="mono" style={{ margin: '4px 0 0', fontSize: 'var(--fs-12)' }}>{result.message}</p>}
       </div>
     )
   }
-  
+
+  const columns: string[] = result.columns || []
+  const rows: any[] = result.rows || []
+
   return (
-    <div className="space-y-2">
-      {/* 结果摘要 */}
-      <div className="flex items-center gap-2 text-sm text-text-muted">
-        <Table2 className="w-4 h-4" />
+    <div className="msg__stack">
+      <div className="msg__code-ops" style={{ color: 'var(--fg-dim)', fontSize: 'var(--fs-12)' }}>
+        <Table2 size={12} />
         <span>查询成功</span>
-        <span className="px-2 py-0.5 rounded-full bg-green-500/10 text-green-500 text-xs">
-          {result.rowCount} 行
-        </span>
+        <span className="tag tag--accent mono">{result.rowCount} 行</span>
       </div>
-      
-      {/* 结果表格 */}
-      {result.columns && result.rows && result.rows.length > 0 && (
-        <div className="overflow-x-auto max-h-60 rounded-xl border border-border">
-          <table className="w-full text-sm">
-            <thead className="bg-panel sticky top-0">
+
+      {columns.length > 0 && rows.length > 0 && (
+        <div className="msg__code" style={{ maxHeight: 240, overflow: 'auto' }}>
+          <table className="msg__result">
+            <thead>
               <tr>
-                {result.columns.map((col: string) => (
-                  <th 
-                    key={col}
-                    className="px-3 py-2 text-left text-xs font-medium text-text-dim border-b border-border"
-                  >
+                {columns.map((col: string) => (
+                  <th key={col} className="mono">
                     {col}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
-              {result.rows.slice(0, 10).map((row: any, idx: number) => (
-                <tr key={idx} className="hover:bg-hover/50">
-                  {result.columns.map((col: string) => (
-                    <td 
-                      key={col}
-                      className="px-3 py-2 text-text text-xs truncate max-w-[150px]"
-                    >
-                      {String(row[col] ?? 'NULL')}
+            <tbody>
+              {rows.slice(0, 10).map((row: any, idx: number) => (
+                <tr key={idx}>
+                  {columns.map((col: string) => (
+                    <td key={col} className="mono">
+                      {row[col] === null || row[col] === undefined ? (
+                        <span className="db-null">NULL</span>
+                      ) : (
+                        String(row[col])
+                      )}
                     </td>
                   ))}
                 </tr>
               ))}
             </tbody>
           </table>
-          {result.rows.length > 10 && (
-            <div className="px-3 py-2 text-center text-xs text-text-muted border-t border-border">
-              还有 {result.rows.length - 10} 行...
+          {rows.length > 10 && (
+            <div className="msg__code-head" style={{ justifyContent: 'center' }}>
+              还有 {rows.length - 10} 行…
             </div>
           )}
         </div>
@@ -400,40 +302,35 @@ function ResultMessage({ result }: { result: any }) {
  */
 function AnalysisMessage({ analysis }: { analysis: any }) {
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-sm text-text">
-        <BarChart3 className="w-4 h-4 text-accent" />
-        <span className="font-medium">数据分析结果</span>
-        <span className="px-2 py-0.5 rounded-full bg-accent/10 text-accent text-xs">
-          {analysis.type}
-        </span>
+    <div className="msg__stack">
+      <div className="msg__code-ops" style={{ color: 'var(--fg)', fontSize: 'var(--fs-13)' }}>
+        <BarChart3 size={13} style={{ color: 'var(--accent)' }} />
+        <span style={{ fontWeight: 600 }}>数据分析结果</span>
+        <span className="tag tag--accent">{analysis.type}</span>
       </div>
-      
-      {/* 分析摘要 */}
-      {analysis.summary && (
-        <p className="text-sm text-text">{analysis.summary}</p>
-      )}
-      
-      {/* 统计信息 */}
+
+      {analysis.summary && <p className="msg__text">{analysis.summary}</p>}
+
       {analysis.statistics && (
-        <div className="grid grid-cols-2 gap-2">
-          {Object.entries(analysis.statistics).slice(0, 4).map(([key, value]) => (
-            <div key={key} className="p-2 rounded-lg bg-panel neu-inset">
-              <p className="text-xs text-text-muted capitalize">{key}</p>
-              <p className="text-sm text-text font-medium">{String(value)}</p>
-            </div>
-          ))}
+        <div className="msg__stats">
+          {Object.entries(analysis.statistics)
+            .slice(0, 4)
+            .map(([key, value]) => (
+              <div key={key} className="msg__stat">
+                <p className="msg__stat-k">{key}</p>
+                <p className="msg__stat-v mono">{String(value)}</p>
+              </div>
+            ))}
         </div>
       )}
-      
-      {/* 洞察 */}
+
       {analysis.insights && analysis.insights.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-xs text-text-dim font-medium">关键洞察：</p>
-          <ul className="space-y-1">
+        <div>
+          <p className="msg__stat-k">关键洞察</p>
+          <ul className="msg__insights">
             {analysis.insights.slice(0, 3).map((insight: string, idx: number) => (
-              <li key={idx} className="text-sm text-text flex items-start gap-2">
-                <span className="text-accent">•</span>
+              <li key={idx}>
+                <span style={{ color: 'var(--accent)' }}>·</span>
                 {insight}
               </li>
             ))}
@@ -449,14 +346,12 @@ function AnalysisMessage({ analysis }: { analysis: any }) {
  */
 function ErrorMessage({ content }: { content: string }) {
   return (
-    <div className="p-3 rounded-xl bg-red-500/10 text-red-500 text-sm">
-      <div className="flex items-start gap-2">
-        <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-        <div>
-          <p className="font-medium">出错了</p>
-          <p className="text-xs mt-1 text-red-400">{content}</p>
-        </div>
-      </div>
+    <div className="msg__bubble msg__bubble--error">
+      <span className="msg__code-ops" style={{ fontWeight: 600 }}>
+        <AlertCircle size={12} />
+        出错了
+      </span>
+      <p style={{ margin: '4px 0 0', fontSize: 'var(--fs-12)' }}>{content}</p>
     </div>
   )
 }

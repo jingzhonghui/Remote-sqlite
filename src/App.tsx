@@ -16,6 +16,8 @@ function App() {
   const theme = useAppStore((state) => state.theme)
   const fontSize = useAppStore((state) => state.fontSize)
   const initAIConfig = useAppStore((state) => state.initAIConfig)
+  const navigateTarget = useAppStore((state) => state.navigateTarget)
+  const consumeNavigate = useAppStore((state) => state.consumeNavigate)
 
   // 检测弹出窗口模式
   useEffect(() => {
@@ -30,6 +32,7 @@ function App() {
     const root = document.documentElement
     root.classList.remove('dark', 'light')
     root.classList.add(theme)
+    root.setAttribute('data-theme', theme)
   }, [theme])
 
   // 应用字体大小到 html 元素（rem 单位的基准）
@@ -43,7 +46,7 @@ function App() {
       try {
         const result = await (window as any).electronAPI?.ai?.getConfig()
         if (result && result.apiKey !== undefined) {
-          // 合并默认配置和加载的配置（仅初始化，不触发保存）
+          // 合并默认配置和加载的配置（保持初始化不触发保存）
           initAIConfig({
             ...DEFAULT_AI_CONFIG,
             ...result,
@@ -56,6 +59,19 @@ function App() {
     loadAIConfig()
   }, [initAIConfig])
 
+  // 跨页导航：连接页「打开数据浏览」等
+  useEffect(() => {
+    if (!navigateTarget) return
+    setCurrentTab(navigateTarget.tab)
+    if (navigateTarget.tab === 'sql' || navigateTarget.tab === 'connection') {
+      consumeNavigate()
+    }
+  }, [navigateTarget, consumeNavigate])
+
+  const handleTabChange = (tab: Tab) => {
+    setCurrentTab(tab)
+  }
+
   return popoutMode ? (
     <div className="h-screen bg-bg text-text" style={{ fontSize: `${fontSize}px` }}>
       <div className="h-full">
@@ -63,18 +79,26 @@ function App() {
       </div>
     </div>
   ) : (
-    <Layout currentTab={currentTab} onTabChange={setCurrentTab}>
+    <Layout currentTab={currentTab} onTabChange={handleTabChange}>
       <div className="h-full w-full" style={{ display: currentTab === 'connection' ? 'block' : 'none' }}>
-        <ConnectionPage />
+        <div data-page="connection" className="h-full">
+          <ConnectionPage />
+        </div>
       </div>
       <div className="h-full w-full" style={{ display: currentTab === 'database' ? 'block' : 'none' }}>
-        <DatabasePage onNavigateToDesigner={() => setCurrentTab('designer')} />
+        <div data-page="database" className="h-full">
+          <DatabasePage onNavigateToDesigner={() => setCurrentTab('designer')} />
+        </div>
       </div>
       <div className="h-full w-full" style={{ display: currentTab === 'sql' ? 'block' : 'none' }}>
-        <SqlEditorPage />
+        <div data-page="sql" className="h-full">
+          <SqlEditorPage />
+        </div>
       </div>
       <div className="h-full w-full" style={{ display: currentTab === 'designer' ? 'block' : 'none' }}>
-        <TableDesignerPage />
+        <div data-page="designer" className="h-full">
+          <TableDesignerPage />
+        </div>
       </div>
     </Layout>
   )

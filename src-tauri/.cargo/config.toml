@@ -1,0 +1,10 @@
+# MSVC 环境强制 UTF-8 源码解析
+#
+# 中文 Windows（代码页 936）下，ring 等 crate 的 UTF-8 源文件会被 cl.exe 按 GBK 解释，
+# 触发 C4819（/Wall 下视为错误）。这里用 MSVC 官方的 `/utf-8` 开关修正。
+#
+# 注意：写 `/utf-8`（正斜杠）而不是 `-utf-8`。cc crate 不做转换，
+# 短横线写法会被 cl.exe 当作非法选项并导致 D8050 等难以定位的报错。
+[env]
+CFLAGS = "/utf-8"
+CXXFLAGS = "/utf-8"

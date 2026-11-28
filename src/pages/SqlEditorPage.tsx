@@ -1,13 +1,15 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import Editor from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
-import { 
-  Play, Save, Clock, History, ChevronRight, Table2, 
-  CheckCircle, XCircle, Trash2, Database, AlertTriangle, Copy, Check
+import {
+  Play, Save, Clock, History, ChevronRight, Table2, Terminal,
+  XCircle, Trash2, Database, AlertTriangle, Copy, Check,
 } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
-import { Splitter } from '../components/ResizablePanel'
 import { Tooltip } from '../components/Tooltip'
+import '../styles/sidebar.css'
+import '../styles/database.css'
+import '../styles/editor.css'
 
 type SortDirection = 'asc' | 'desc' | null
 
@@ -52,6 +54,10 @@ export default function SqlEditorPage() {
     currentDatabase,
     theme,
     fontSize,
+    databases,
+    connectionPool,
+    setCurrentDatabase,
+    setActiveConnectionId,
   } = useAppStore()
   
   const activeConnection = getActiveConnection()
@@ -74,6 +80,10 @@ export default function SqlEditorPage() {
   const [sortDirection, setSortDirection] = useState<SortDirection>(null)
   const [resizing, setResizing] = useState<{ column: string; startX: number; startWidth: number } | null>(null)
   const [copiedCell, setCopiedCell] = useState<string | null>(null)
+
+  // 查询工作台视图状态（仅影响布局，不影响业务逻辑）
+  const [historyOpen, setHistoryOpen] = useState(true)
+  const [resultTab, setResultTab] = useState<'result' | 'message'>('result')
   
   // 数据库 schema 缓存，用于智能提示
   const [dbSchema, setDbSchema] = useState<{
@@ -304,6 +314,7 @@ export default function SqlEditorPage() {
           executionTime: Date.now() - startTime,
           rowCount: execResult.rows.length,
         })
+        setResultTab('result')
       } else {
         throw new Error(execResult.message || 'SQL 执行失败')
       }
@@ -318,6 +329,7 @@ export default function SqlEditorPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : '执行失败')
       setResult(null)
+      setResultTab('result')
       addSqlHistory({
         id: `hist_${Date.now()}`,
         sql: executableSql,
@@ -450,219 +462,298 @@ export default function SqlEditorPage() {
   // 获取显示的数据（排序后）
   const displayResult = getSortedData()
 
+  // ========== 派生展示数据（只用于渲染） ==========
+
+  const currentQueries = databases.filter(db => db.connectionId === currentDatabase?.connectionId)
+  const statementKeyword = sql.trim().split(/\s+/)[0]?.toUpperCase() || ''
+
+  // 最近一次执行的 SQL（用于消息面板）
+  const lastExecutedSql = sqlHistory[0]?.sql ?? ''
+  const lastExecutedSuccess = sqlHistory[0]?.success ?? true
+
+  // 运行选中：仅当编辑器有非空选区时可用
+  const hasSelection = (): boolean => {
+    if (!editorRef.current) return false
+    const selection = editorRef.current.getSelection()
+    return !!selection && !selection.isEmpty()
+  }
+
+  // 运行选中：用显式区间执行（不改动 handleExecute 的逻辑）
+  const handleExecuteSelection = async () => {
+    if (!activeConnection || !currentDatabase) return
+    const editor = editorRef.current
+    if (!editor) return
+    const selection = editor.getSelection()
+    if (!selection || selection.isEmpty()) return
+
+    let selectedSql = ''
+    if (typeof editor.getModel().getValueInRange === 'function') {
+      selectedSql = editor.getModel().getValueInRange(selection).trim()
+    } else {
+      const model = editor.getModel()
+      const startPos = model.getPositionAt(model.getOffsetAt(selection.getStartPosition()))
+      const endPos = model.getPositionAt(model.getOffsetAt(selection.getEndPosition()))
+      selectedSql = model.getValueInRange({
+        startLineNumber: startPos.lineNumber,
+        startColumn: startPos.column,
+        endLineNumber: endPos.lineNumber,
+        endColumn: endPos.column,
+      }).trim()
+    }
+    if (!selectedSql) return
+
+    setLoading(true)
+    setError(null)
+    const startTime = Date.now()
+
+    try {
+      const execResult = await window.electronAPI.sqlite.query(
+        activeConnection.id,
+        currentDatabase.path,
+        selectedSql
+      )
+
+      if (execResult.success) {
+        setResult({
+          columns: execResult.columns,
+          rows: execResult.rows,
+          executionTime: Date.now() - startTime,
+          rowCount: execResult.rows.length,
+        })
+        setResultTab('result')
+      } else {
+        throw new Error(execResult.message || 'SQL 执行失败')
+      }
+
+      addSqlHistory({
+        id: `hist_${Date.now()}`,
+        sql: selectedSql,
+        timestamp: new Date(),
+        executionTime: Date.now() - startTime,
+        success: true,
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '执行失败')
+      setResult(null)
+      setResultTab('result')
+      addSqlHistory({
+        id: `hist_${Date.now()}`,
+        sql: selectedSql,
+        timestamp: new Date(),
+        executionTime: Date.now() - startTime,
+        success: false,
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // 复制结果（TSV，可直接粘贴到表格软件）
+  const copyResultTsv = () => {
+    if (!displayResult) return
+    const header = displayResult.columns.join('\t')
+    const body = displayResult.rows
+      .map(row => displayResult.columns.map(col => (row[col] === null ? '' : String(row[col]))).join('\t'))
+      .join('\n')
+    navigator.clipboard.writeText(`${header}\n${body}`)
+  }
+
+  // 导出 CSV
+  const exportResultCsv = () => {
+    if (!displayResult) return
+    const escape = (value: any) => {
+      if (value === null || value === undefined) return ''
+      const text = String(value)
+      return /[",\n\r\t]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+    }
+    const lines = [
+      displayResult.columns.map(escape).join(','),
+      ...displayResult.rows.map(row => displayResult.columns.map(col => escape(row[col])).join(',')),
+    ]
+    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `query-result-${Date.now()}.csv`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+  }
+
   if (!activeConnection || !currentDatabase) {
     return (
-      <div className="h-full flex flex-col items-center justify-center text-text-muted">
-        <Database className="w-16 h-16 mb-4 opacity-30" />
-        <p className="text-sm">
-          {!activeConnection ? '未连接到任何服务器' : '请先打开一个数据库'}
-        </p>
-        <p className="text-xs mt-2">
-          {!activeConnection ? '请先前往"连接管理"页面建立连接' : '请在数据选项卡中打开数据库'}
-        </p>
+      <div className="ed-shell">
+        <div className="ed-blank">
+          <Database size={40} className="ed-blank__icon" />
+          <p className="ed-blank__title">
+            {!activeConnection ? '未连接到任何服务器' : '请先打开一个数据库'}
+          </p>
+          <p className="ed-blank__hint">
+            {!activeConnection ? '请先前往「连接管理」页面建立连接' : '请在数据浏览页打开一个数据库'}
+          </p>
+        </div>
       </div>
     )
   }
 
   return (
     <>
-    <Splitter direction="horizontal" defaultSize={224} minSize={150}>
-      {/* Left Sidebar */}
-      <aside className="h-full bg-sidebar border-r border-border flex flex-col">
-        <div className="flex border-b border-border">
-          <button
-            onClick={() => setActiveSidebar('history')}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs ${
-              activeSidebar === 'history' ? 'text-accent border-b-2 border-accent' : 'text-text-muted'
-            }`}
-          >
-            <History className="w-3.5 h-3.5" />
-            历史记录
-          </button>
-          <button
-            onClick={() => setActiveSidebar('saved')}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs ${
-              activeSidebar === 'saved' ? 'text-accent border-b-2 border-accent' : 'text-text-muted'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            已保存
-          </button>
-        </div>
+    <div className="ed-shell">
+      {/* ============ 顶部工具条 ============ */}
+      <div className="ed-bar">
+        <select
+          className="ed-pick"
+          value={activeConnection.id}
+          onChange={(e) => setActiveConnectionId(e.target.value)}
+          title="当前连接"
+          aria-label="切换连接"
+        >
+          {connectionPool.connections.map((conn) => (
+            <option key={conn.id} value={conn.id}>
+              {conn.name} · {conn.host}
+            </option>
+          ))}
+        </select>
 
-        <div className="flex-1 overflow-hidden flex flex-col">
-          {/* 标题栏 + 清空按钮 */}
-          <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-toolbar-bg">
-            <span className="text-xs font-medium text-text-dim">
-              {activeSidebar === 'history' ? `历史记录 (${sqlHistory.length})` : `已保存 (${savedQueries.length})`}
+        <ChevronRight size={12} className="ed-chev" />
+
+        <select
+          className="ed-pick ed-pick--db"
+          value={currentDatabase.path}
+          onChange={(e) => {
+            const next = currentQueries.find(db => db.path === e.target.value)
+            if (next) setCurrentDatabase(next)
+          }}
+          title={currentDatabase.path}
+          aria-label="切换数据库"
+        >
+          {!currentQueries.some(db => db.path === currentDatabase.path) && (
+            <option value={currentDatabase.path}>{currentDatabase.name}</option>
+          )}
+          {currentQueries.map((db) => (
+            <option key={db.path} value={db.path}>
+              {db.name}
+            </option>
+          ))}
+        </select>
+
+        <div className="ed-bar__sep" />
+
+        <button
+          type="button"
+          className="ed-name ed-name--empty"
+          onClick={() => setShowSaveDialog(true)}
+          title="保存为命名查询"
+        >
+          <Save size={13} />
+          <span className="ed-name__text">未命名查询</span>
+        </button>
+
+        {statementKeyword && <span className="ed-kw">{statementKeyword}</span>}
+
+        <div className="ed-bar__spacer" />
+
+        <span className="ed-size" title="Ctrl+= 放大 / Ctrl+- 缩小">
+          {editorFontSize}px
+        </span>
+
+        <div className="ed-bar__sep" />
+
+        <button
+          type="button"
+          className="btn btn--primary"
+          onClick={handleExecute}
+          disabled={loading}
+          title="执行（Ctrl+Enter）"
+        >
+          {loading ? (
+            <span className="spin" style={{ display: 'inline-flex' }}>
+              <Play size={13} />
             </span>
-            {activeSidebar === 'history' ? (
-              sqlHistory.length > 0 && (
-                <button
-                  onClick={() => {
-                    if (confirm('确定要清空所有历史记录吗？')) {
-                      clearSqlHistory()
-                    }
-                  }}
-                  className="text-[10px] text-text-muted hover:text-error flex items-center gap-1 px-2 py-1 rounded hover:bg-hover"
-                  title="清空历史记录"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  清空
-                </button>
-              )
-            ) : (
-              savedQueries.length > 0 && (
-                <button
-                  onClick={() => {
-                    if (confirm('确定要清空所有保存的查询吗？')) {
-                      clearSavedQueries()
-                    }
-                  }}
-                  className="text-[10px] text-text-muted hover:text-error flex items-center gap-1 px-2 py-1 rounded hover:bg-hover"
-                  title="清空保存的查询"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  清空
-                </button>
-              )
-            )}
-          </div>
+          ) : (
+            <Play size={13} />
+          )}
+          运行
+        </button>
 
-          <div className="flex-1 overflow-auto p-2">
-            {activeSidebar === 'history' ? (
-              <div className="space-y-1">
-                {sqlHistory.length === 0 ? (
-                  <p className="text-xs text-text-muted text-center py-4">暂无历史记录</p>
-                ) : (
-                  sqlHistory.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center gap-2 p-2 rounded hover:bg-hover group"
-                    >
-                      <button
-                        onClick={() => removeSqlHistory(item.id)}
-                        className="opacity-0 group-hover:opacity-100 p-1.5 hover:bg-hover rounded flex-shrink-0 order-first"
-                        title="删除此记录"
-                      >
-                        <Trash2 className="w-4 h-4 text-error" />
-                      </button>
-                      <button
-                        onClick={() => loadQuery(item.sql)}
-                        className="flex-1 text-left min-w-0"
-                      >
-                        <div className="flex items-start gap-2">
-                          {item.success ? (
-                            <CheckCircle className="w-3.5 h-3.5 text-success flex-shrink-0 mt-0.5" />
-                          ) : (
-                            <XCircle className="w-3.5 h-3.5 text-error flex-shrink-0 mt-0.5" />
-                          )}
-                          <div className="flex-1 min-w-0">
-                            <p className="text-xs text-text-dim truncate">{item.sql.slice(0, 50)}...</p>
-                            <p className="text-[10px] text-text-muted mt-1">
-                              {item.executionTime}ms · {item.timestamp.toLocaleTimeString()}
-                            </p>
-                          </div>
-                        </div>
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            ) : (
-              <div className="space-y-1">
-                {savedQueries.length === 0 ? (
-                  <p className="text-xs text-text-muted text-center py-4">暂无保存的查询</p>
-                ) : (
-                  savedQueries.map((item) => (
-                    <div
-                      key={item.name}
-                      className="flex items-center gap-2 p-2 rounded hover:bg-hover group"
-                    >
-                      <button
-                        onClick={() => removeSavedQuery(item.name)}
-                        className="opacity-0 group-hover:opacity-100 p-1.5 hover:bg-hover rounded flex-shrink-0 order-first"
-                        title="删除此查询"
-                      >
-                        <Trash2 className="w-4 h-4 text-error" />
-                      </button>
-                      <button
-                        onClick={() => loadQuery(item.sql)}
-                        className="flex-1 text-left min-w-0"
-                      >
-                        <p className="text-xs text-text-dim truncate">{item.name}</p>
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </aside>
-      
-      {/* Main Content with vertical splitter for editor/result */}
-      <Splitter direction="vertical" defaultSize={300} minSize={100}>
-        {/* Editor Panel */}
-        <div className="flex flex-col h-full rounded-xl overflow-hidden">
-          {/* Toolbar */}
-          <div className="h-10 bg-toolbar-bg border-b border-border flex items-center justify-between px-3 flex-shrink-0 rounded-t-xl">
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleExecute}
-                disabled={loading}
-                className="flex items-center gap-1.5 px-4 py-2 text-white text-xs font-medium transition-all neu-btn-primary disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {loading ? (
-                  <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                ) : (
-                  <Play className="w-3.5 h-3.5" />
-                )}
-                执行 (Ctrl+Enter)
-              </button>
-              <button
-                onClick={() => setShowSaveDialog(true)}
-                className="flex items-center gap-1.5 px-4 py-2 text-xs font-medium transition-all neu-btn hover:scale-[1.02]"
-              >
-                <Save className="w-3.5 h-3.5" />
-                保存
-              </button>
-              <button
-                onClick={formatSql}
-                className="flex items-center gap-1.5 px-4 py-2 text-xs font-medium transition-all neu-btn hover:scale-[1.02]"
-              >
-                格式化
-              </button>
-            </div>
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          onClick={handleExecuteSelection}
+          disabled={loading || !hasSelection()}
+          title="仅运行编辑器中选中的 SQL"
+        >
+          <Play size={13} />
+          运行选中
+        </button>
 
-            <div className="flex items-center gap-2 text-xs text-text-muted">
-              <span>{currentDatabase.name}</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-              <span className="text-accent">{sql.trim().split(/\s+/)[0]}</span>
-              <span className="ml-2 px-1.5 py-0.5 bg-panel rounded text-[10px] text-text-dim" title="Ctrl+= 放大 / Ctrl+- 缩小">
-                字号: {editorFontSize}px
-              </span>
-            </div>
-          </div>
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          onClick={formatSql}
+          title="格式化 SQL"
+        >
+          格式化
+        </button>
 
-          {/* Editor */}
-          <div className="flex-1 min-h-0">
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          onClick={() => setShowSaveDialog(true)}
+          title="保存查询"
+        >
+          <Save size={13} />
+          保存
+        </button>
+
+        {loading && (
+          <button type="button" className="btn btn--danger btn--sm" disabled title="执行中，无法停止">
+            <XCircle size={13} />
+            停止
+          </button>
+        )}
+
+        <div className="ed-bar__sep" />
+
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          onClick={exportResultCsv}
+          disabled={!displayResult}
+          title="把当前结果导出为 CSV"
+        >
+          <Table2 size={13} />
+          导出
+        </button>
+
+        <button
+          type="button"
+          className={`icon-btn ${historyOpen ? 'is-on' : ''}`}
+          onClick={() => setHistoryOpen(prev => !prev)}
+          title={historyOpen ? '收起历史侧栏' : '展开历史侧栏'}
+          aria-pressed={historyOpen}
+        >
+          <History size={15} />
+        </button>
+      </div>
+
+      {/* ============ 主分栏：编辑器 + 结果 / 历史侧栏 ============ */}
+      <div className="ed-split">
+        <div className="ed-main">
+          {/* 编辑器 */}
+          <div className="ed-code">
             {editorLoadError ? (
-              // 降级方案：当 Monaco Editor 加载失败时使用 textarea
-              <div className="h-full flex flex-col">
-                <div className="bg-warning/10 border-b border-warning/20 px-3 py-1.5 flex items-center gap-2 text-xs text-warning">
-                  <AlertTriangle className="w-3.5 h-3.5" />
+              <div className="ed-degrade">
+                <div className="ed-degrade__hint">
+                  <AlertTriangle size={13} />
                   <span>代码编辑器加载失败，已切换到兼容模式</span>
                 </div>
                 <textarea
                   value={sql}
                   onChange={(e) => setSql(e.target.value)}
-                  className="flex-1 w-full bg-panel text-text p-4 font-mono resize-none focus:outline-none"
-                  style={{ 
-                    lineHeight: '1.5',
-                    tabSize: 2,
-                    fontSize: `${editorFontSize}px`,
-                  }}
+                  className="ed-degrade__ta"
+                  style={{ fontSize: `${editorFontSize}px` }}
                   spellCheck={false}
                   placeholder="在此输入 SQL 语句..."
                 />
@@ -697,11 +788,9 @@ export default function SqlEditorPage() {
                   })
                 }}
                 loading={
-                  <div className="h-full flex items-center justify-center text-text-muted">
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="w-6 h-6 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
-                      <span className="text-xs">正在加载编辑器...</span>
-                    </div>
+                  <div className="ed-loading">
+                    <span className="ed-loading__spin" />
+                    <span>正在加载编辑器...</span>
                   </div>
                 }
                 options={{
@@ -718,146 +807,380 @@ export default function SqlEditorPage() {
               />
             )}
           </div>
-        </div>
-        
-        {/* Result Panel */}
-        <div className="h-full border-t border-border flex flex-col bg-panel">
-          <div className="h-8 flex items-center px-3 border-b border-border bg-toolbar-bg flex-shrink-0">
-            <span className="text-xs font-medium">查询结果</span>
-            {result && (
-              <span className="text-xs text-text-muted ml-4">
-                {displayResult?.rows.length ?? 0} 行 · {result.executionTime}ms
-                {sortColumn && sortDirection && (
-                  <span className="ml-2 text-accent">
-                    · 排序: {sortColumn} {sortDirection === 'asc' ? '↑' : '↓'}
-                  </span>
-                )}
-              </span>
-            )}
-          </div>
 
-          <div className="flex-1 overflow-auto mx-1 my-1 rounded-xl">
-            {error ? (
-              <div className="p-4 text-error text-sm flex items-center gap-2">
-                <XCircle className="w-4 h-4" />
-                {error}
+          {/* 结果区 */}
+          <div className="ed-result">
+            <div className="ed-result__bar">
+              <div className="ed-result__tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={resultTab === 'result'}
+                  className={`ed-result__tab ${resultTab === 'result' ? 'is-on' : ''}`}
+                  onClick={() => setResultTab('result')}
+                >
+                  <Table2 size={13} />
+                  结果
+                  {displayResult && <span className="ed-result__count">{displayResult.rows.length}</span>}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={resultTab === 'message'}
+                  className={`ed-result__tab ${resultTab === 'message' ? 'is-on' : ''}`}
+                  onClick={() => setResultTab('message')}
+                >
+                  <Terminal size={13} />
+                  消息
+                </button>
               </div>
-            ) : displayResult ? (
-              <table className="w-full text-xs table-fixed">
-                <colgroup>
-                  {displayResult.columns.map((col) => (
-                    <col key={col} style={{ width: getColumnWidth(col), minWidth: '60px' }} />
-                  ))}
-                </colgroup>
-                <thead className="sticky top-0 z-10">
-                  <tr>
-                    {displayResult.columns.map((col) => {
-                      const isSorted = sortColumn === col
-                      return (
-                        <th key={col} className="relative">
-                          <div
-                            className="flex items-center gap-1 cursor-pointer select-none"
-                            onDoubleClick={() => handleSort(col)}
-                          >
-                            <span className="block truncate">{col}</span>
-                            {isSorted && sortDirection && (
-                              <span className="text-accent flex-shrink-0">
-                                {sortDirection === 'asc' ? '↑' : '↓'}
-                              </span>
-                            )}
-                            {!isSorted && (
-                              <span className="text-text-muted/30 flex-shrink-0 text-[8px]">⇅</span>
-                            )}
-                          </div>
-                          <div
-                            className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-accent/50 active:bg-accent transition-colors"
-                            onMouseDown={(e) => handleResizeStart(e, col)}
-                          />
-                        </th>
-                      )
-                    })}
-                  </tr>
-                </thead>
-                <tbody>
-                  {displayResult.rows.map((row, idx) => (
-                    <tr key={idx} className="group transition-all hover:bg-hover/50">
-                      {displayResult.columns.map((col) => {
-                        const cellValue = row[col]
-                        const tooltipContent = cellValue === null ? 'NULL' : String(cellValue)
-                        const cellKey = `${idx}-${col}-${String(cellValue)}`
-                        const isCopied = copiedCell === cellKey
 
+              {result && (
+                <span className="ed-result__meta">
+                  <span className="ed-result__meta-sep">·</span>
+                  <b>{displayResult?.rows.length ?? 0}</b> 行
+                  <span className="ed-result__meta-sep">·</span>
+                  {result.executionTime}ms
+                  {sortColumn && sortDirection && (
+                    <span className="ed-result__sort">
+                      <span className="ed-result__meta-sep">·</span>
+                      排序 {sortColumn} {sortDirection === 'asc' ? '↑' : '↓'}
+                    </span>
+                  )}
+                </span>
+              )}
+
+              <div className="ed-result__actions">
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--sm"
+                  onClick={copyResultTsv}
+                  disabled={!displayResult}
+                  title="复制结果（TSV）"
+                >
+                  <Copy size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--sm"
+                  onClick={exportResultCsv}
+                  disabled={!displayResult}
+                  title="导出 CSV"
+                >
+                  <Table2 size={13} />
+                </button>
+              </div>
+            </div>
+
+            <div className="ed-result__body">
+              {resultTab === 'message' ? (
+                error ? (
+                  <div className="ed-alert" role="alert">
+                    <XCircle size={14} />
+                    <span>{error}</span>
+                  </div>
+                ) : (
+                  <div className="ed-msg">
+                    <div className="ed-msg__row">
+                      <span className="ed-msg__k">状态</span>
+                      <span className="ed-msg__v">
+                        {sqlHistory[0] ? (lastExecutedSuccess ? '执行成功' : '执行失败') : '尚未执行'}
+                      </span>
+                    </div>
+                    <div className="ed-msg__row">
+                      <span className="ed-msg__k">耗时</span>
+                      <span className="ed-msg__v">
+                        {result
+                          ? `${result.executionTime} ms · 返回 ${displayResult?.rows.length ?? 0} 行`
+                          : sqlHistory[0]
+                            ? `${sqlHistory[0].executionTime} ms`
+                            : '—'}
+                      </span>
+                    </div>
+                    <div className="ed-msg__row">
+                      <span className="ed-msg__k">数据库</span>
+                      <span className="ed-msg__v">{currentDatabase.path}</span>
+                    </div>
+                    {lastExecutedSql && (
+                      <pre className="ed-msg__sql">{lastExecutedSql}</pre>
+                    )}
+                  </div>
+                )
+              ) : error ? (
+                <div className="ed-alert" role="alert">
+                  <XCircle size={14} />
+                  <span>{error}</span>
+                </div>
+              ) : displayResult ? (
+                <table className="db-grid ed-grid">
+                  <colgroup>
+                    {displayResult.columns.map((col) => (
+                      <col key={col} style={{ width: getColumnWidth(col), minWidth: '60px' }} />
+                    ))}
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      {displayResult.columns.map((col) => {
+                        const isSorted = sortColumn === col
                         return (
-                          <td key={col} className="truncate max-w-[300px] relative group/cell">
-                            <Tooltip content={tooltipContent}>
-                              <div className="flex items-center pr-6">
-                                {cellValue === null ? (
-                                  <span className="text-text-muted italic">NULL</span>
-                                ) : (
-                                  <span className="truncate">{String(cellValue)}</span>
-                                )}
-                              </div>
-                            </Tooltip>
-                            <button
-                              onClick={() => copyCell(cellValue, cellKey)}
-                              className={`absolute right-1 top-1/2 -translate-y-1/2 p-1 rounded transition-all ${
-                                isCopied ? 'text-success opacity-100' : 'text-warning opacity-0 group-hover/cell:opacity-100 hover:bg-hover'
-                              }`}
-                              title="复制"
-                            >
-                              {isCopied ? (
-                                <Check className="w-3.5 h-3.5" />
+                          <th key={col}>
+                            <div className="db-grid__th" onClick={() => handleSort(col)} title="点击排序">
+                              <span className="db-grid__th-name">{col}</span>
+                              {isSorted && sortDirection ? (
+                                <span className="db-grid__th-sort">{sortDirection === 'asc' ? '↑' : '↓'}</span>
                               ) : (
-                                <Copy className="w-3.5 h-3.5" />
+                                <span className="db-grid__th-sort" style={{ color: 'var(--fg-dim)', opacity: 0.5 }}>⇅</span>
                               )}
-                            </button>
-                          </td>
+                              <div
+                                className="db-grid__resize"
+                                onMouseDown={(e) => handleResizeStart(e, col)}
+                              />
+                            </div>
+                          </th>
                         )
                       })}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div className="h-full flex flex-col items-center justify-center text-text-muted">
-                <Table2 className="w-8 h-8 mb-2 opacity-30" />
-                <p className="text-xs">执行 SQL 查看结果</p>
-              </div>
-            )}
+                  </thead>
+                  <tbody>
+                    {displayResult.rows.map((row, idx) => (
+                      <tr key={idx} className="db-grid__row">
+                        {displayResult.columns.map((col) => {
+                          const cellValue = row[col]
+                          const tooltipContent = cellValue === null ? 'NULL' : String(cellValue)
+                          const cellKey = `${idx}-${col}-${String(cellValue)}`
+                          const isCopied = copiedCell === cellKey
+
+                          return (
+                            <td key={col} className="mono">
+                              <Tooltip content={tooltipContent}>
+                                <span className="ed-grid__cell">
+                                  {cellValue === null ? (
+                                    <em className="db-null">NULL</em>
+                                  ) : (
+                                    <span>{String(cellValue)}</span>
+                                  )}
+                                </span>
+                              </Tooltip>
+                              <button
+                                type="button"
+                                className="db-cell__copy"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  copyCell(cellValue, cellKey)
+                                }}
+                                title="复制"
+                              >
+                                {isCopied ? <Check size={11} /> : <Copy size={11} />}
+                              </button>
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="db-empty-state">
+                  <Table2 size={26} className="db-empty-state__icon" />
+                  <p className="db-empty-state__title">执行 SQL 查看结果</p>
+                  <p className="db-empty-state__hint">Ctrl+Enter 运行整段，或选中后点「运行选中」</p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </Splitter>
-    </Splitter>
+
+        {/* 历史 / 已保存侧栏 */}
+        {historyOpen && (
+          <aside className="ed-history" aria-label="查询历史与已保存查询">
+            <div className="ed-history__tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSidebar === 'history'}
+                onClick={() => setActiveSidebar('history')}
+                className={`ed-history__tab ${activeSidebar === 'history' ? 'is-on' : ''}`}
+              >
+                <History size={13} />
+                历史记录
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSidebar === 'saved'}
+                onClick={() => setActiveSidebar('saved')}
+                className={`ed-history__tab ${activeSidebar === 'saved' ? 'is-on' : ''}`}
+              >
+                <Clock size={13} />
+                已保存
+              </button>
+            </div>
+
+            <div className="ed-history__subhead">
+              <span>{activeSidebar === 'history' ? '历史记录' : '已保存查询'}</span>
+              <b>
+                {activeSidebar === 'history' ? sqlHistory.length : savedQueries.length}
+              </b>
+              {activeSidebar === 'history' ? (
+                sqlHistory.length > 0 && (
+                  <button
+                    type="button"
+                    className="ed-history__clear"
+                    onClick={() => {
+                      if (confirm('确定要清空所有历史记录吗？')) {
+                        clearSqlHistory()
+                      }
+                    }}
+                    title="清空历史记录"
+                  >
+                    <Trash2 size={11} />
+                    清空
+                  </button>
+                )
+              ) : (
+                savedQueries.length > 0 && (
+                  <button
+                    type="button"
+                    className="ed-history__clear"
+                    onClick={() => {
+                      if (confirm('确定要清空所有保存的查询吗？')) {
+                        clearSavedQueries()
+                      }
+                    }}
+                    title="清空保存的查询"
+                  >
+                    <Trash2 size={11} />
+                    清空
+                  </button>
+                )
+              )}
+            </div>
+
+            <div className="ed-history__list">
+              {activeSidebar === 'history' ? (
+                sqlHistory.length === 0 ? (
+                  <div className="ed-empty">
+                    <History size={20} className="db-empty-state__icon" />
+                    <span>暂无历史记录</span>
+                  </div>
+                ) : (
+                  <div className="ed-history__group">
+                    {sqlHistory.map((item) => (
+                      <div key={item.id} className="ed-history__item">
+                        <button
+                          type="button"
+                          className="ed-history__main"
+                          onClick={() => loadQuery(item.sql)}
+                          title={item.sql}
+                        >
+                          <span
+                            className="ed-history__dot"
+                            data-ok={item.success ? '1' : '0'}
+                            aria-hidden="true"
+                          />
+                          <span className="ed-history__text">
+                            <span className="ed-history__sql">{item.sql.slice(0, 60)}</span>
+                            <span className="ed-history__meta">
+                              {item.executionTime}ms · {item.timestamp.toLocaleTimeString()}
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn--xs ed-history__del"
+                          onClick={() => removeSqlHistory(item.id)}
+                          title="删除此记录"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : savedQueries.length === 0 ? (
+                <div className="ed-empty">
+                  <Clock size={20} className="db-empty-state__icon" />
+                  <span>暂无保存的查询</span>
+                </div>
+              ) : (
+                <div className="ed-history__group">
+                  {savedQueries.map((item) => (
+                    <div key={item.name} className="ed-history__item">
+                      <button
+                        type="button"
+                        className="ed-history__main"
+                        onClick={() => loadQuery(item.sql)}
+                        title={item.sql}
+                      >
+                        <span className="ed-history__text">
+                          <span className="ed-history__name">{item.name}</span>
+                          <span className="ed-history__meta">{item.sql.slice(0, 40)}</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn--xs ed-history__del"
+                        onClick={() => removeSavedQuery(item.name)}
+                        title="删除此查询"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
 
     {/* Save Dialog */}
     {showSaveDialog && (
-      <div className="fixed inset-0 flex items-center justify-center z-50" style={{ backgroundColor: 'rgba(0, 0, 0, 0.25)', backdropFilter: 'blur(4px)' }}>
-        <div className="bg-panel rounded-xl w-80" style={{ boxShadow: '0 8px 32px rgba(0, 0, 0, 0.2), 0 2px 8px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.05)' }}>
-          <div className="p-4 border-b border-border">
-            <h2 className="text-sm font-medium">保存查询</h2>
+      <div className="modal" onClick={() => setShowSaveDialog(false)}>
+        <div
+          className="modal__panel"
+          style={{ maxWidth: 380 }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="modal__head">
+            <h2 className="modal__title">保存查询</h2>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setShowSaveDialog(false)}
+              title="关闭"
+            >
+              <XCircle size={14} />
+            </button>
           </div>
-          <div className="p-4">
-            <label className="block text-xs text-text-muted mb-1">查询名称</label>
+          <div className="modal__body">
+            <label className="form-field__label" htmlFor="sql-query-name">查询名称</label>
             <input
+              id="sql-query-name"
               type="text"
               value={queryName}
               onChange={(e) => setQueryName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleSaveQuery() }}
               placeholder="例如: 活跃用户查询"
-              className="w-full"
+              className="input"
               autoFocus
             />
+            <p className="form-field__hint">保存后可在右侧「已保存」中随时载入。</p>
           </div>
-          <div className="p-4 border-t border-border flex justify-end gap-2">
+          <div className="modal__foot">
             <button
+              type="button"
+              className="btn btn--ghost"
               onClick={() => setShowSaveDialog(false)}
-              className="px-4 py-2 text-xs font-medium transition-all neu-btn"
             >
               取消
             </button>
             <button
+              type="button"
+              className="btn btn--primary"
               onClick={handleSaveQuery}
               disabled={!queryName.trim()}
-              className="px-4 py-2 text-white text-xs font-medium transition-all neu-btn-primary disabled:opacity-50"
             >
               保存
             </button>

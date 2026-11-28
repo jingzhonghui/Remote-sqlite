@@ -4,12 +4,17 @@ on:
   push:
     tags:
       - 'v*.*.*'
-  # workflow_dispatch:
-
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（例如 0.9.0），留空则使用 package.json 中的版本'
+        required: false
 
 permissions:
   contents: write
 
+# Tauri 2 构建：Windows 产出 NSIS 安装包，Linux 产出 AppImage / deb / rpm。
+# 版本号同时写入 package.json 与 src-tauri/tauri.conf.json，保证安装包与前端版本一致。
 jobs:
   release:
     runs-on: ${{ matrix.os }}
@@ -20,119 +25,81 @@ jobs:
           - os: windows-latest
             name: Windows
             artifact_name: RemoteSQLite-win64
-            build_cmd: pnpm run electron:build:win:all
-            artifact_pattern: '*.exe,*.zip'
-          - os: ubuntu-latest
+            args: '--bundles nsis'
+            artifact_pattern: 'nsis/*.exe'
+          - os: ubuntu-22.04
             name: Linux
             artifact_name: RemoteSQLite-linux-x64
-            build_cmd: pnpm run electron:build:linux
-            artifact_pattern: '*.AppImage,*.deb,*.rpm,*.tar.gz'
-          # - os: macos-latest
-          #   name: macOS
-          #   artifact_name: RemoteSQLite-mac
-          #   build_cmd: pnpm run electron:build:mac
-          #   artifact_pattern: '*.dmg'
+            args: '--bundles appimage,deb,rpm'
+            artifact_pattern: '**/*.AppImage,**/*.deb,**/*.rpm'
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24.14.1'
-          cache: 'pnpm'
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Set version from tag
-        run: node -e "const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));pkg.version=process.env.TAG_VERSION.replace(/^v/,'');fs.writeFileSync('package.json',JSON.stringify(pkg,null,2));console.log('Version:',pkg.version);"
-        working-directory: ./
-        env:
-          TAG_VERSION: ${{ github.ref_name }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 10.33.0
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install Linux system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            libssl-dev rpm
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          RAW="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
+          VERSION="${RAW#v}"
+          if [ -z "$VERSION" ]; then
+            VERSION=$(node -p "require('./package.json').version")
+          fi
+          node -e "const fs=require('fs');
+            const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));pkg.version='$VERSION';fs.writeFileSync('package.json',JSON.stringify(pkg,null,2)+'\n');
+            const t=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8'));t.version='$VERSION';fs.writeFileSync('src-tauri/tauri.conf.json',JSON.stringify(t,null,2)+'\n');"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION"
+
       - name: Install dependencies
-        working-directory: ./
         run: pnpm install --frozen-lockfile
 
-      - name: Build application
-        working-directory: ./
-        run: ${{ matrix.build_cmd }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_USER: ${{ github.actor }}
+      - name: Build web assets
+        run: pnpm run build
 
-      - name: Upload Release Asset (Windows)
-        if: matrix.os == 'windows-latest'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          files: |
-            # release/win-unpacked/*.exe
-            release/RemoteSQLite-*.zip
-            release/RemoteSQLite-*.exe
+      - name: Build Tauri app
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Release Asset (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          files: |
-            release/*.AppImage
-            release/*.AppImage
-            release/*.deb
-            release/*.rpm
-            release/*.tar.gz
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Release Asset (macOS)
-        if: matrix.os == 'macos-latest'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          files: |
-            release/*.dmg
-            release/mac/*.app
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          releaseName: RemoteSQLite ${{ steps.ver.outputs.version }}
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: release/**/*
+          path: src-tauri/target/release/bundle/${{ matrix.artifact_pattern }}
           retention-days: 7
-
-  release-pr:
-    needs: release
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: List files
-        run: ls -la artifacts/
-
-      - name: Generate release notes
-        run: |
-          echo "## Installation Packages" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Windows" >> $GITHUB_STEP_SUMMARY
-          echo "- Download the `.exe` installer or `.zip` portable version" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Linux" >> $GITHUB_STEP_SUMMARY
-          echo "- AppImage: Run directly without installation" >> $GITHUB_STEP_SUMMARY
-          echo "- DEB: For Debian/Ubuntu" >> $GITHUB_STEP_SUMMARY
-          echo "- RPM: For Fedora/RHEL/CentOS" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### macOS" >> $GITHUB_STEP_SUMMARY
-          echo "- DMG: Mount and drag to Applications" >> $GITHUB_STEP_SUMMARY

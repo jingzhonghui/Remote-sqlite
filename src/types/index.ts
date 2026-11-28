@@ -5,11 +5,10 @@ export interface SSHConfig {
   host: string
   port: number
   username: string
-  authType: 'password' | 'privateKey' | 'agent'
+  authType: 'password' | 'privateKey'
   password?: string
   privateKey?: string
   passphrase?: string
-  useAgent?: boolean
   jumpHost?: SSHConfig
 }
 

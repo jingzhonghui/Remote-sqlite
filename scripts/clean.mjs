@@ -3,10 +3,10 @@ import path from 'node:path'
 
 /**
  * 构建前清理产物目录。
- * vite-plugin-electron 为避免多入口互相覆盖，把 emptyOutDir 关了，
- * 不清理会残留旧的分块文件（会被 electron-builder 一起打进安装包）。
+ * Vite 在 outDir 之外不会清理旧文件，Tauri 打包又会把整个 dist 收进安装包，
+ * 所以这里显式清掉上一次的构建结果，避免旧 chunk 混入。
  */
-const targets = ['dist', 'dist-electron']
+const targets = ['dist']
 
 for (const target of targets) {
   const fullPath = path.resolve(process.cwd(), target)

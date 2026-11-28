@@ -1,29 +1,31 @@
 /* ===========================================================
-   左侧导航栏 —— 机架导轨
-   只作用于 .app-rail，沿用全局中性色阶与信号青强调色
+   左侧图标导轨 + 主舞台
+   设计约束：单色墨蓝底 / 唯一强调色 / 1px 线分层 / 无阴影
    =========================================================== */
 
 .app-rail {
-  width: 64px;
-  flex-shrink: 0;
+  width: var(--rail-w);
+  flex: none;
   display: flex;
   flex-direction: column;
-  padding: 12px 8px;
-  background: var(--sidebar);
-  border-right: 1px solid var(--border);
+  align-items: center;
+  gap: 2px;
+  padding: 10px 0 12px;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  z-index: 30;
 }
 
-/* 品牌标记：细边框方牌 + 单色图形，不做渐变与投影 */
+/* 品牌标记：强调色软底 + 强调色描边 */
 .rail-logo {
-  width: 32px;
-  height: 32px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--panel);
+  width: 36px;
+  height: 36px;
+  margin-bottom: 10px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
   color: var(--accent);
   flex-shrink: 0;
 }
@@ -31,8 +33,9 @@
 .rail-nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 20px;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
 }
 
 .rail-spacer {
@@ -40,82 +43,314 @@
 }
 
 .rail-divider {
+  width: 40px;
   height: 1px;
-  background: var(--border);
-  margin: 8px 2px;
+  background: var(--line-soft);
+  margin: 6px 0;
 }
 
-/* 导航项：52px 高，图标在上标签在下，选中靠面层 + 左侧 2px 标记 */
+/* 导航项：52×50，图标在上标签在下；选中靠面层 + 左侧 2px 竖条 */
 .rail-item {
   position: relative;
-  width: 100%;
-  height: 52px;
+  width: 52px;
+  height: 50px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  border: none;
-  border-radius: 8px;
+  gap: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
   background: transparent;
-  /* 未选中用次级文字色，保证浅色下 11px 也够对比度 */
-  color: var(--text-dim);
-  cursor: pointer;
-  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  color: var(--fg-dim);
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
 }
 
 .rail-item:hover {
-  background: var(--hover);
-  color: var(--text);
+  color: var(--fg);
+  background: var(--surface-2);
 }
 
-.rail-item[data-active="true"] {
-  background: var(--selected);
-  color: var(--text);
-  /* 左侧直角，与导轨标记连成一体；右侧保持圆角 */
-  border-radius: 0 8px 8px 0;
+.rail-item:active {
+  background: var(--surface-3);
 }
 
-.rail-item[data-active="true"]::before {
-  content: "";
+.rail-item[data-active='true'] {
+  color: var(--fg);
+  background: var(--surface-3);
+  border-color: var(--line);
+}
+
+.rail-item[data-active='true']::before {
+  content: '';
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
+  left: -8px;
+  top: 10px;
+  bottom: 10px;
   width: 2px;
+  border-radius: 0 2px 2px 0;
   background: var(--accent);
 }
 
-.rail-item[data-active="true"] svg {
+.rail-item[data-active='true'] svg {
   color: var(--accent);
 }
 
 .rail-item:disabled {
-  color: var(--text-muted);
-  opacity: 0.5;
+  color: var(--fg-dim);
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
 .rail-item:disabled:hover {
   background: transparent;
-  color: var(--text-muted);
+  color: var(--fg-dim);
+}
+
+.rail-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent-line);
 }
 
 .rail-label {
-  font-size: 12px;
-  line-height: 16px;
-  letter-spacing: 0;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.02em;
   font-weight: 400;
 }
 
-.rail-item[data-active="true"] .rail-label {
+.rail-item[data-active='true'] .rail-label {
   font-weight: 500;
 }
 
-/* 焦点环保持在色阶内，不铺大范围发光 */
-.app-rail .rail-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  box-shadow: none;
+/* 连接状态指示：底部小圆点 + 等宽小字 */
+.rail-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 0;
+  margin-bottom: 4px;
+  width: 40px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.rail-status-text {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--fg-dim);
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg-dim);
+  flex: none;
+}
+
+.dot--live {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.dot--warn {
+  background: var(--warn);
+}
+
+.dot--bad {
+  background: var(--danger);
+}
+
+/* ------------------------------- 主舞台 ------------------------------- */
+.stage {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  height: 100vh;
+}
+
+.canvas {
+  flex: 1;
+  min-width: 0;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+}
+
+.screen {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  overflow: hidden;
+  animation: screenIn var(--dur-3) var(--ease);
+}
+
+@keyframes screenIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ------------------------------- 通用小件 ------------------------------ */
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--fg-dim);
+  text-transform: uppercase;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+
+.btn:hover {
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.btn:active {
+  background: var(--surface-4);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.btn--primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--on-accent);
+}
+
+.btn--danger {
+  color: var(--danger);
+  border-color: var(--line);
+}
+
+.btn--danger:hover {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+}
+
+.btn--ghost:hover {
+  background: var(--surface-2);
+  border-color: var(--line);
+  color: var(--fg);
+}
+
+.btn--sm {
+  height: 26px;
+  padding: 0 9px;
+  font-size: var(--fs-11);
+}
+
+.btn--xs {
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--fs-11);
+  gap: 4px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--fg-dim);
+}
+
+.tag--live,
+.tag--accent {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.tag--danger {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.tag--warn {
+  color: var(--warn);
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+
+/* AI 面板容器 */
+.ai-dock {
+  flex: none;
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  border-left: 1px solid var(--line);
+  transition: width var(--dur-3) var(--ease), opacity var(--dur-2) var(--ease);
+}
+
+.ai-dock__handle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  cursor: col-resize;
+  z-index: 10;
+  background: transparent;
+  transition: background var(--dur-1) var(--ease);
+}
+
+.ai-dock__handle:hover,
+.ai-dock__handle[data-resizing='true'] {
+  background: var(--accent-line);
 }

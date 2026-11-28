@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
 import Layout from './components/Layout'
-import ConnectionPage from './pages/ConnectionPage'
 import DatabasePage from './pages/DatabasePage'
 import SqlEditorPage from './pages/SqlEditorPage'
 import TableDesignerPage from './pages/TableDesignerPage'
@@ -8,7 +7,7 @@ import AIAssistantPanel from './components/AIAssistantPanel'
 import { useAppStore } from './stores/useAppStore'
 import { DEFAULT_AI_CONFIG } from './types/ai'
 
-type Tab = 'connection' | 'database' | 'sql' | 'designer'
+type Tab = 'database' | 'sql' | 'designer'
 
 function App() {
   const [currentTab, setCurrentTab] = useState<Tab>('database')
@@ -78,11 +77,6 @@ function App() {
     </div>
   ) : (
     <Layout currentTab={currentTab} onTabChange={handleTabChange}>
-      <div className="h-full w-full" style={{ display: currentTab === 'connection' ? 'block' : 'none' }}>
-        <div data-page="connection" className="h-full">
-          <ConnectionPage />
-        </div>
-      </div>
       <div className="h-full w-full" style={{ display: currentTab === 'database' ? 'block' : 'none' }}>
         <div data-page="database" className="h-full">
           <DatabasePage onNavigateToDesigner={() => setCurrentTab('designer')} />

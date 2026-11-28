@@ -18,6 +18,26 @@ export type ConnectionKind = 'ssh' | 'local'
 /** 本地文件伪连接的固定 id，主进程与服务层共用同一约定 */
 export const LOCAL_CONNECTION_ID = 'local'
 
+/**
+ * 一条「连接记录」= 一个用户命名的数据库。
+ * 本地记录指向一个本机 .db 文件；远程记录指向某台 SSH 服务器上的一个 .db 文件。
+ * 左栏只渲染这些记录，双击才真正打开。
+ */
+export interface ConnectionRecord {
+  /** 稳定 id：远程记录同时用作 SSH 配置 id，打开时连接池的 configId 与之一致 */
+  id: string
+  kind: ConnectionKind
+  /** 用户取的名字 */
+  name: string
+  /** 本地库路径（kind = local） */
+  path?: string
+  /** SSH 配置（kind = ssh） */
+  ssh?: SSHConfig
+  /** 远端库路径（kind = ssh；首次双击时补全） */
+  dbPath?: string
+  createdAt: number
+}
+
 // 连接状态
 export interface Connection {
   id: string
@@ -45,7 +65,9 @@ export interface DatabaseInfo {
   name: string
   size?: number
   tables: TableInfo[]
-  connectionId: string  // 关联的连接ID
+  connectionId: string  // 关联的连接ID（本地固定为 'local'）
+  /** 来源连接记录 id，左栏据此把已打开的库挂到对应记录下 */
+  recordId?: string
 }
 
 // 表信息

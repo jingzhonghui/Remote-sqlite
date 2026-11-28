@@ -47,24 +47,24 @@
   padding: 8px 6px 12px;
 }
 
-.db-stop .src {
+.conn-record .src {
   min-height: 30px;
   padding: 0 6px;
   gap: 6px;
   font-size: var(--fs-12);
 }
 
-.db-stop .src[data-selected='true'] {
+.conn-record .src[data-selected='true'] {
   border-color: var(--accent-line);
   background: var(--accent-soft);
 }
 
 .src--db[data-selected='true']::before,
-.db-stop .src[data-selected='true']::before {
+.conn-record .src[data-selected='true']::before {
   left: -1px;
 }
 
-.db-stop .src__name {
+.conn-record .src__name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -72,20 +72,40 @@
   white-space: nowrap;
 }
 
-.db-stop .src__x {
-  color: var(--fg-dim);
-  opacity: 0;
+.conn-record__row {
+  position: relative;
 }
 
-.db-stop .src:hover .src__x {
+.conn-record__row .src {
+  width: 100%;
+  padding-right: 26px;
+}
+
+.conn-record__del {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-sm);
+  color: var(--fg-dim);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.conn-record__row:hover .conn-record__del {
   opacity: 1;
 }
 
-.db-stop .src__x:hover {
+.conn-record__del:hover {
   color: var(--danger);
+  background: var(--surface-3);
 }
 
-.db-stop {
+.conn-record {
   margin-bottom: 2px;
 }
 
@@ -751,12 +771,12 @@
   background: var(--danger-soft);
   border: 1px solid var(--error);
 }
-.db-stop .src__icon {
+.conn-record .src__icon {
   flex: none;
   color: var(--fg-muted);
 }
 
-.db-stop .src[data-selected='true'] .src__icon {
+.conn-record .src[data-selected='true'] .src__icon {
   color: var(--accent);
 }
 

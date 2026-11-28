@@ -1,8 +1,8 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import {
-  Database, Table, Search, RefreshCw, Plus, Copy, Check,
-  ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, FileSpreadsheet, Download, Loader2, AlertCircle,
-  WifiOff, Server, X, FolderOpen, Filter, FolderTree, Eye, Trash, PlusCircle, Code, HardDrive, Link2, Settings2,
+  Table, Search, RefreshCw, Plus, Copy, Check,
+  ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, FileSpreadsheet, Download, Loader2, AlertCircle,
+  WifiOff, Server, X, FolderOpen, Filter, FolderTree, Eye, Trash, PlusCircle, Code, HardDrive, Power, Pencil,
 } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import { Tooltip } from '../components/Tooltip'
@@ -11,10 +11,12 @@ import ContextMenu from '../components/ContextMenu'
 import EmptyState from '../components/EmptyState'
 import AddConnectionDialog from '../components/AddConnectionDialog'
 import ConnectionFormModal from '../components/ConnectionFormModal'
+import LocalRecordDialog from '../components/LocalRecordDialog'
 import { connectSsh } from '../lib/connectSsh'
 import { basename } from '../utils/path'
 import { LOCAL_CONNECTION_ID } from '../types'
-import type { DesignerTab, SSHConfig } from '../types'
+import type { DesignerTab, ConnectionRecord, DatabaseInfo } from '../types'
+import '../styles/connection.css'
 import '../styles/database.css'
 
 type SortDirection = 'asc' | 'desc' | null
@@ -25,10 +27,11 @@ interface FilterCondition {
   value: string
 }
 
-/** 一个已打开的对象浏览器节点（= 一个已打开的数据库） */
+/** 一个已打开的对象浏览器节点（每条连接记录至多对应一个已打开的库） */
 interface DbStop {
+  /** 连接记录 id（旧数据回退为 connectionId:path） */
   id: string
-  db: { path: string; name: string; connectionId: string; tables: Array<{ name: string; rowCount?: number }> }
+  db: DatabaseInfo
   isCurrent: boolean
   showTables: boolean
   selected: Set<string>
@@ -85,16 +88,17 @@ const operatorLabels: Record<FilterCondition['operator'], string> = {
 export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDesigner: () => void }) {
   const {
     connectionPool,
-    activeConnectionId,
-    savedConnections,
+    connectionRecords,
     databases,
     currentDatabase,
     selectedTable,
     setSelectedTable,
     setCurrentDatabase,
     setActiveConnectionId,
+    addConnectionRecord,
+    updateConnectionRecord,
+    removeConnectionRecord,
     addDatabase,
-    removeDatabase,
     addDesignerTab,
   } = useAppStore()
 
@@ -122,11 +126,22 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   const [dbPathError, setDbPathError] = useState('')
   const [showFileBrowser, setShowFileBrowser] = useState(false)
 
-  // 添加连接（选择方式 → SSH 表单 / 本地文件）
+  // 添加连接（选择方式 → 本地命名 / SSH 表单）
   const [showAddConnection, setShowAddConnection] = useState(false)
   const [showSshForm, setShowSshForm] = useState(false)
-  const [connectingId, setConnectingId] = useState<string | null>(null)
-  const [localBusy, setLocalBusy] = useState(false)
+  const [connectingRecordId, setConnectingRecordId] = useState<string | null>(null)
+  const [localDraftPath, setLocalDraftPath] = useState('')
+  const [showLocalDialog, setShowLocalDialog] = useState(false)
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
+  // 记录右键菜单
+  const [recordMenu, setRecordMenu] = useState<{
+    isOpen: boolean
+    x: number
+    y: number
+    record: ConnectionRecord | null
+  }>({ isOpen: false, x: 0, y: 0, record: null })
+  // 「选择数据库」弹窗对应的记录
+  const [openDbRecordId, setOpenDbRecordId] = useState<string | null>(null)
 
   // 筛选
   const [searchTerm, setSearchTerm] = useState('')
@@ -157,50 +172,48 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     window.setTimeout(() => setNotice(null), 2400)
   }
 
-  const activeConnection = connectionPool.connections.find(c => c.id === activeConnectionId)
-  const isLocalMode = activeConnection?.kind === 'local'
-  const currentConnectionDatabases = databases.filter(db => db.connectionId === activeConnectionId)
   const activeStop = stops.find(s => s.isCurrent) ?? null
   const activeTab = tabs.find(t => t.id === activeTabId) ?? null
   const tableData = activeTab?.data ?? null
 
-  // ------------------------------ 外部数据库列表同步到浏览器节点 ------------------------------
+  const liveForRecord = (record: ConnectionRecord) =>
+    connectionPool.connections.find(c => c.kind !== 'local' && c.configId === record.id) ?? null
+
+  const openDbRecord = connectionRecords.find(r => r.id === openDbRecordId) ?? null
+  const openDbConnectionId = openDbRecord
+    ? openDbRecord.kind === 'local'
+      ? LOCAL_CONNECTION_ID
+      : liveForRecord(openDbRecord)?.id ?? null
+    : null
+  const isLocalMode = openDbRecord?.kind === 'local'
+
+  // ------------------------------ 已打开库 → 左栏树节点 ------------------------------
+
+  const dbKey = (db: DatabaseInfo) => db.recordId ?? `${db.connectionId}:${db.path}`
 
   useEffect(() => {
     setStops(prev => {
-      const next = prev.filter(s => currentConnectionDatabases.some(db => db.path === s.db.path))
-      for (const db of currentConnectionDatabases) {
-        const existing = next.find(s => s.db.path === db.path)
-        if (existing) {
-          existing.db = { ...existing.db, ...db }
-        } else {
-          next.push({
-            id: `${db.connectionId}:${db.path}`,
-            db: { path: db.path, name: db.name, connectionId: db.connectionId, tables: db.tables || [] },
-            isCurrent: false,
-            showTables: next.length === 0,
-            selected: new Set(),
-          })
-        }
+      // 只保留仍在 databases 里、且连接仍然活着的库（SSH 断开后不再显示为已打开）
+      const next = prev.filter(s =>
+        databases.some(db => dbKey(db) === s.id && db.connectionId === s.db.connectionId) &&
+        connectionPool.connections.some(c => c.id === s.db.connectionId),
+      )
+      for (const db of databases) {
+        if (!connectionPool.connections.some(c => c.id === db.connectionId)) continue
+        const id = dbKey(db)
+        const existing = next.find(s => s.id === id)
+        if (existing) existing.db = { ...existing.db, ...db }
+        else next.push({ id, db, isCurrent: false, showTables: true, selected: new Set() })
       }
-      // 保证恰有一个 current
-      const hasCurrent = next.some(s => s.isCurrent)
-      if (next.length > 0 && (!hasCurrent || !activeStop)) {
-        const wanted = currentDatabase?.path
-        const pick = next.find(s => s.db.path === wanted) ?? next[next.length - 1]
-        next.forEach(s => (s.isCurrent = s === pick))
+      if (next.length > 0) {
+        const wanted = currentDatabase ? next.find(s => s.id === dbKey(currentDatabase)) : undefined
+        if (wanted) next.forEach(s => (s.isCurrent = s === wanted))
+        else if (!next.some(s => s.isCurrent)) next[next.length - 1].isCurrent = true
       }
       return [...next]
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [databases, activeConnectionId])
-
-  useEffect(() => {
-    if (activeConnectionId) return
-    setStops([])
-    setTabs([])
-    setActiveTabId(null)
-  }, [activeConnectionId])
+  }, [databases, connectionPool.connections, currentDatabase])
 
   // ------------------------------ 数据加载 ------------------------------
 
@@ -208,11 +221,10 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     setTabs(prev => prev.map(t => (t.id === tabId ? { ...t, ...patch } : t)))
 
   const loadTableStructure = async (tab: TableTab) => {
-    if (!activeConnection) return
     const db = stops.find(s => s.id === tab.stopId)?.db
     if (!db) return
     try {
-      const result = await window.electronAPI.sqlite.getTableInfo(activeConnection.id, db.path, tab.tableName)
+      const result = await window.electronAPI.sqlite.getTableInfo(db.connectionId, db.path, tab.tableName)
       if (result.success) setTableColumns(result.columns)
     } catch (err) {
       console.error('加载表结构失败:', err)
@@ -220,7 +232,6 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   }
 
   const loadTableData = async (tabId: string, override?: { page?: number; pageSize?: number }, explicitTab?: TableTab) => {
-    if (!activeConnection) return
     const snapshot = explicitTab ?? tabs.find(t => t.id === tabId)
     if (!snapshot) return
     const db = stops.find(s => s.id === snapshot.stopId)?.db
@@ -281,7 +292,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     try {
       if (window.electronAPI.sqlite.queryPage) {
         const res = await window.electronAPI.sqlite.queryPage(
-          activeConnection.id,
+          db.connectionId,
           db.path,
           sql,
           page,
@@ -307,12 +318,12 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       }
 
       // 回退：老接口
-      const dataResult = await window.electronAPI.sqlite.query(activeConnection.id, db.path, fallbackSql)
+      const dataResult = await window.electronAPI.sqlite.query(db.connectionId, db.path, fallbackSql)
       if (dataResult.success) {
         let totalCount = dataResult.rows.length
         try {
           const countResult = await window.electronAPI.sqlite.query(
-            activeConnection.id,
+            db.connectionId,
             db.path,
             `SELECT COUNT(*) as cnt FROM ${quoteIdent(snapshot.tableName)}${whereSql}`,
           )
@@ -397,36 +408,48 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   }
 
   const selectStop = (stopId: string) => {
-    setStops(prev => prev.map(s => ({ ...s, isCurrent: s.id === stopId })))
+    const db = stops.find(s => s.id === stopId)?.db
+    if (!db) return
     setActiveTabId(null)
     setNewRowData(null)
     setEditingCell(null)
-    const db = stops.find(s => s.id === stopId)?.db
-    if (db) setCurrentDatabase({ ...db, tables: db.tables.map(t => ({ ...t, columns: [], indexes: [] })) } as any)
+    setActiveConnectionId(db.connectionId)
+    setCurrentDatabase({ ...db, tables: db.tables.map(t => ({ ...t, columns: [], indexes: [] })) })
   }
 
-  const removeStop = (path: string) => {
-    const stop = stops.find(s => s.db.path === path)
-    setTabs(prev => prev.filter(t => t.stopId !== stop?.id))
-    if (tabs.some(t => t.stopId === stop?.id && t.id === activeTabId)) setActiveTabId(null)
-    setStops(prev => prev.filter(s => s.db.path !== path))
-    if (activeConnection) removeDatabase(activeConnection.id, path)
-    if (currentDatabase?.path === path) setCurrentDatabase(null)
+  /** 关闭记录已打开的库：清标签 → 移除数据库 → 断开 SSH / 关闭本地文件 */
+  const closeStop = async (stopId: string) => {
+    const stop = stops.find(s => s.id === stopId)
+    if (!stop) return
+    setTabs(prev => prev.filter(t => t.stopId !== stopId))
+    if (activeTab?.stopId === stopId) setActiveTabId(null)
+    if (stop.isCurrent) {
+      setCurrentDatabase(null)
+      setNewRowData(null)
+      setEditingCell(null)
+    }
+    useAppStore.getState().removeDatabase(stop.db.connectionId, stop.db.path)
+    if (stop.db.connectionId === LOCAL_CONNECTION_ID) {
+      try {
+        await window.electronAPI.sqlite.closeLocal(stop.db.path)
+      } catch (err) {
+        console.error('关闭本地数据库失败:', err)
+      }
+      return
+    }
+    await useAppStore.getState().removeFromPool(stop.db.connectionId)
   }
 
   // ------------------------------ 数据库打开 / 刷新 / 删除表 ------------------------------
 
   const refreshDatabase = async () => {
-    if (!activeConnection) return
     for (const stop of stops) {
       try {
-        const result = await window.electronAPI.sqlite.getTables(activeConnection.id, stop.db.path)
+        const result = await window.electronAPI.sqlite.getTables(stop.db.connectionId, stop.db.path)
         if (result.success) {
           addDatabase({
-            path: stop.db.path,
-            name: stop.db.name,
+            ...stop.db,
             tables: result.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
-            connectionId: activeConnection.id,
           })
         }
       } catch (err) {
@@ -435,26 +458,40 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     }
   }
 
-  const loadDatabaseWithPath = async (path: string): Promise<boolean> => {
-    if (!activeConnection) {
-      setDbPathError(isLocalMode ? '本地模式不可用' : 'SSH 连接已断开，请重新连接')
-      return false
-    }
+  const openDbModalFor = (record: ConnectionRecord) => {
+    setOpenDbRecordId(record.id)
+    setDbPath(record.dbPath ?? '')
+    setDbPathError('')
+    setShowOpenDbModal(true)
+  }
+
+  /** 在指定连接上打开一个库，并写回记录 */
+  const loadRecordDatabase = async (
+    record: ConnectionRecord,
+    connectionId: string,
+    path: string,
+  ): Promise<boolean> => {
     setLoadingTables(true)
     setDbPathError('')
     try {
-      const result = await window.electronAPI.sqlite.getTables(activeConnection.id, path)
-      if (result.success) {
-        addDatabase({
-          path,
-          name: basename(path),
-          tables: result.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
-          connectionId: activeConnection.id,
-        })
-        return true
+      const result = await window.electronAPI.sqlite.getTables(connectionId, path)
+      if (!result.success) {
+        setDbPathError(result.message || '无法访问该数据库')
+        return false
       }
-      setDbPathError(result.message || '无法访问该数据库')
-      return false
+      addDatabase({
+        path,
+        name: record.name || basename(path),
+        tables: result.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
+        connectionId,
+        recordId: record.id,
+      })
+      if (record.kind === 'ssh' && record.dbPath !== path) {
+        updateConnectionRecord(record.id, { dbPath: path })
+      }
+      setActiveConnectionId(connectionId)
+      setSelectedRecordId(record.id)
+      return true
     } catch (error) {
       setDbPathError(error instanceof Error ? error.message : '加载数据库失败，请检查 SSH 连接')
       return false
@@ -464,87 +501,141 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   }
 
   const loadDatabase = async () => {
-    if (!activeConnection) {
-      setDbPathError('SSH 连接已断开，请重新连接')
+    if (!openDbRecord) {
+      setDbPathError('连接记录不存在，请重新添加')
+      return
+    }
+    if (!openDbConnectionId) {
+      setDbPathError('SSH 连接已断开，请重新双击连接')
       return
     }
     if (!dbPath.trim()) {
       setDbPathError('请输入数据库路径')
       return
     }
-    // 直接用返回值判断，避免读到上一次渲染的 dbPathError
-    const ok = await loadDatabaseWithPath(dbPath.trim())
+    const ok = await loadRecordDatabase(openDbRecord, openDbConnectionId, dbPath.trim())
     if (ok) {
       setShowOpenDbModal(false)
+      setOpenDbRecordId(null)
       setDbPath('')
     }
-  }
-
-  const openDbModal = () => {
-    setDbPath('')
-    setDbPathError('')
-    setShowOpenDbModal(true)
   }
 
   // ------------------------------ 添加连接 ------------------------------
 
   /** 打开本地 SQLite 文件并切换过去 */
-  const handleOpenLocalFiles = async () => {
-    const picked = await window.electronAPI.file.openSqliteFile()
-    if (!picked.success || picked.paths.length === 0) return
-
-    setLocalBusy(true)
-    let opened = 0
-    const failures: string[] = []
-    for (const path of picked.paths) {
-      const result = await window.electronAPI.sqlite.getTables(LOCAL_CONNECTION_ID, path)
-      if (!result.success) {
-        failures.push(`${basename(path)}：${result.message ?? '无法打开'}`)
-        continue
-      }
-      addDatabase({
-        path,
-        name: basename(path),
-        tables: result.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
-        connectionId: LOCAL_CONNECTION_ID,
-      })
-      setActiveConnectionId(LOCAL_CONNECTION_ID)
-      opened += 1
+  const ensureRecordConnection = async (record: ConnectionRecord): Promise<string | null> => {
+    if (record.kind === 'local') return LOCAL_CONNECTION_ID
+    const live = liveForRecord(record)
+    if (live) return live.id
+    if (!record.ssh) {
+      flash('error', '连接信息不完整，请删除后重新添加')
+      return null
     }
-    setLocalBusy(false)
-    setShowAddConnection(false)
-
-    if (failures.length > 0) flash('error', failures.join('；'))
-    else if (opened > 0) flash('ok', `已打开 ${opened} 个数据库`)
-  }
-
-  /** 点击已保存的服务器：在线则切换，离线则建立连接 */
-  const handleConnectSaved = async (conn: SSHConfig) => {
-    if (!conn.id) return
-    const live = connectionPool.connections.find(c => c.kind !== 'local' && c.configId === conn.id)
-    if (live) {
-      setActiveConnectionId(live.id)
-      return
-    }
-
-    setConnectingId(conn.id)
-    const outcome = await connectSsh(conn)
-    setConnectingId(null)
+    setConnectingRecordId(record.id)
+    const outcome = await connectSsh({ ...record.ssh, id: record.id })
+    setConnectingRecordId(null)
     if (!outcome.success) {
       flash('error', outcome.message)
-      return
+      return null
     }
-    flash('ok', outcome.message)
-    // 该连接还没有打开过数据库，直接进入「打开数据库」流程
-    if (!outcome.restored) openDbModal()
+    return outcome.connectionId || record.id
   }
 
-  /** 新建 SSH 连接并连接成功后，若没有可恢复的库则让用户选库 */
-  const handleSshConnected = (_config: SSHConfig, _connectionId: string) => {
-    setShowSshForm(false)
+  /** 双击记录：本地直接打开；远程先连接，没配库路径则弹出选库 */
+  const openRecord = async (record: ConnectionRecord) => {
+    setSelectedRecordId(record.id)
+    const connectionId = await ensureRecordConnection(record)
+    if (!connectionId) return
+
+    if (record.kind === 'local') {
+      if (!record.path) {
+        flash('error', '记录缺少文件路径')
+        return
+      }
+      await loadRecordDatabase(record, connectionId, record.path)
+      return
+    }
+
+    if (!record.dbPath) {
+      openDbModalFor(record)
+      return
+    }
+    await loadRecordDatabase(record, connectionId, record.dbPath)
+  }
+
+  const handleRecordClick = (record: ConnectionRecord) => {
+    setSelectedRecordId(record.id)
+    const stop = stops.find(s => s.id === record.id)
+    if (stop) selectStop(stop.id)
+  }
+
+  const handleDeleteRecord = async (record: ConnectionRecord) => {
+    const opened = stops.some(s => s.id === record.id)
+    const live = record.kind === 'ssh' ? liveForRecord(record) : null
+    const message = opened
+      ? `连接「${record.name}」正在使用，删除将先关闭连接。确定删除吗？`
+      : `确定删除连接「${record.name}」吗？`
+    if (!window.confirm(message)) return
+    if (opened) {
+      await closeStop(record.id)
+    } else if (live) {
+      // 已连接但库没打开（例如选库失败）时也要断开，避免连接池残留
+      await useAppStore.getState().removeFromPool(live.id)
+    }
+    removeConnectionRecord(record.id)
+    if (selectedRecordId === record.id) setSelectedRecordId(null)
+    if (openDbRecordId === record.id) setOpenDbRecordId(null)
+    flash('ok', `已删除连接「${record.name}」`)
+  }
+
+  const handleRenameRecord = (record: ConnectionRecord) => {
+    const name = window.prompt('重命名连接', record.name)
+    if (!name || !name.trim() || name.trim() === record.name) return
+    const nextName = name.trim()
+    updateConnectionRecord(record.id, { name: nextName })
+    const stop = stops.find(s => s.id === record.id)
+    if (stop) addDatabase({ ...stop.db, name: nextName })
+  }
+
+  const handleAddLocal = async () => {
     setShowAddConnection(false)
-    const restoredDbs = useAppStore.getState().databases.filter(db => db.connectionId === _connectionId)
-    if (restoredDbs.length === 0) window.setTimeout(openDbModal, 0)
+    const picked = await window.electronAPI.file.openSqliteFile()
+    if (!picked.success || picked.paths.length === 0) return
+    setLocalDraftPath(picked.paths[0])
+    setShowLocalDialog(true)
+  }
+
+  const handlePickLocalFile = async () => {
+    const picked = await window.electronAPI.file.openSqliteFile()
+    if (picked.success && picked.paths.length > 0) setLocalDraftPath(picked.paths[0])
+  }
+
+  const handleSaveLocalRecord = (name: string) => {
+    const path = localDraftPath
+    if (!path) return
+    const existed = useAppStore.getState().connectionRecords.find(r => r.kind === 'local' && r.path === path)
+    setShowLocalDialog(false)
+    if (existed) {
+      flash('ok', `该文件已有连接「${existed.name}」`)
+      void openRecord(existed)
+      return
+    }
+    const record: ConnectionRecord = {
+      id: `local_${Date.now()}`,
+      kind: 'local',
+      name,
+      path,
+      createdAt: Date.now(),
+    }
+    addConnectionRecord(record)
+    flash('ok', `已添加连接「${name}」`)
+    void openRecord(record)
+  }
+
+  const handleRecordContextMenu = (event: React.MouseEvent, record: ConnectionRecord) => {
+    event.preventDefault()
+    setRecordMenu({ isOpen: true, x: event.clientX, y: event.clientY, record })
   }
 
   const handleBrowse = async () => {
@@ -580,11 +671,11 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   }
 
   const handleDropTable = async (tableName: string) => {
-    if (!activeConnection || !activeStop) return
+    if (!activeStop) return
     if (!confirm(`确定要删除表 "${tableName}" 吗？\n\n此操作不可撤销，表中的所有数据将被永久删除！`)) return
     try {
       const result = await window.electronAPI.sqlite.execute(
-        activeConnection.id,
+        activeStop.db.connectionId,
         activeStop.db.path,
         `DROP TABLE "${tableName}"`,
       )
@@ -637,7 +728,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   }
 
   const submitAddRow = async () => {
-    if (!activeConnection || !activeStop || !activeTab || !newRowData || saving) return
+    if (!activeStop || !activeTab || !newRowData || saving) return
     setSaving(true)
     try {
       const entries = Object.entries(newRowData).filter(
@@ -649,7 +740,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         columns.length === 0
           ? `INSERT INTO "${activeTab.tableName}" DEFAULT VALUES`
           : `INSERT INTO "${activeTab.tableName}" ("${columns.join('", "')}") VALUES (${values})`
-      const result = await window.electronAPI.sqlite.execute(activeConnection.id, activeStop.db.path, sql)
+      const result = await window.electronAPI.sqlite.execute(activeStop.db.connectionId, activeStop.db.path, sql)
       if (result.success) {
         await loadTableData(activeTab.id)
         setNewRowData(null)
@@ -672,7 +763,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   }
 
   const saveCellEdit = async () => {
-    if (!editingCell || !activeConnection || !activeStop || !activeTab || !tableData) return
+    if (!editingCell || !activeStop || !activeTab || !tableData) return
     const { rowKey, column } = editingCell
 
     if (newRowData && rowKey === '__new__') {
@@ -705,7 +796,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         return
       }
       const sql = `UPDATE "${activeTab.tableName}" SET "${column}" = ${formatValueForSQL(newValue)} WHERE "${primaryKeyCol}" = ${formatValueForSQL(row[primaryKeyCol])}`
-      const result = await window.electronAPI.sqlite.execute(activeConnection.id, activeStop.db.path, sql)
+      const result = await window.electronAPI.sqlite.execute(activeStop.db.connectionId, activeStop.db.path, sql)
       if (result.success) await loadTableData(activeTab.id)
       else flash('error', `更新失败: ${result.message}`)
     } catch (error) {
@@ -916,36 +1007,25 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
 
   // ------------------------------ 渲染 ------------------------------
 
-  const localDatabaseCount = databases.filter(db => db.connectionId === LOCAL_CONNECTION_ID).length
-
   return (
     <div className="db-shell">
       <aside className="db-side">
         <div className="db-side__head">
           <span className="db-side__title">对象浏览器</span>
           <Tooltip content="刷新表结构">
-            <button className="icon-btn" onClick={refreshDatabase} disabled={loadingTables}>
+            <button className="icon-btn" onClick={refreshDatabase} disabled={loadingTables || stops.length === 0}>
               <RefreshCw size={13} className={loadingTables ? 'spin' : ''} />
             </button>
           </Tooltip>
         </div>
 
         <div className="db-side__body">
-          {/* 连接列表：本地文件 + 已保存的服务器，点击即切换/连接 */}
+          {/* 连接记录：一条记录 = 一个库，双击打开 */}
           <div className="src-group" data-testid="conn-group">
             <div className="src-group__head">
               <span className="src-group__label">连接</span>
-              <span className="src-group__count mono">{savedConnections.length + 1}</span>
+              <span className="src-group__count mono">{connectionRecords.length}</span>
               <div style={{ flex: 1 }} />
-              <Tooltip content="管理连接（编辑 / 删除）">
-                <button
-                  className="icon-btn icon-btn--xs"
-                  onClick={() => useAppStore.getState().navigate('connection')}
-                  data-testid="manage-connections-btn"
-                >
-                  <Settings2 size={12} />
-                </button>
-              </Tooltip>
               <Tooltip content="添加连接">
                 <button
                   className="icon-btn icon-btn--xs"
@@ -957,132 +1037,104 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
               </Tooltip>
             </div>
 
-            <button
-              className="src src--conn"
-              data-selected={activeConnection?.kind === 'local'}
-              onClick={() => setActiveConnectionId(LOCAL_CONNECTION_ID)}
-              title="本地 SQLite 文件"
-            >
-              <HardDrive size={13} className="src__icon" />
-              <span className="src__name">本地文件</span>
-              {localDatabaseCount > 0 && (
-                <span className="src__badge src__badge--idle mono">{localDatabaseCount}</span>
-              )}
-            </button>
-
-            {savedConnections.map(conn => {
-              const live = connectionPool.connections.find(c => c.kind !== 'local' && c.configId === conn.id)
-              const selected = !!live && live.id === activeConnectionId
-              const busy = connectingId === conn.id
+            {connectionRecords.map(record => {
+              const live = record.kind === 'ssh' ? liveForRecord(record) : null
+              const opened = stops.some(s => s.id === record.id)
+              const selected = selectedRecordId === record.id || (
+                currentDatabase ? dbKey(currentDatabase) === record.id : false
+              ) || (record.kind === 'local' && currentDatabase?.path === record.path)
+              const busy = connectingRecordId === record.id
+              const stop = stops.find(s => s.id === record.id)
               return (
-                <button
-                  key={conn.id}
-                  className="src src--conn"
-                  data-selected={selected}
-                  onClick={() => handleConnectSaved(conn)}
-                  disabled={busy}
-                  title={live ? `${conn.username}@${conn.host}:${conn.port}` : '点击连接'}
-                >
-                  <Server size={13} className="src__icon" />
-                  <span className="src__name">{conn.name}</span>
-                  {busy ? (
-                    <Loader2 size={12} className="spin" />
-                  ) : (
-                    <span className={`dot ${live ? 'dot--live' : ''}`} />
+                <div key={record.id} className="conn-record">
+                  <div className="conn-record__row">
+                    <button
+                      className="src src--conn"
+                      data-selected={selected}
+                      data-opened={opened}
+                      data-testid={`conn-record-${record.id}`}
+                      onClick={() => handleRecordClick(record)}
+                      onDoubleClick={() => void openRecord(record)}
+                      onContextMenu={e => handleRecordContextMenu(e, record)}
+                      disabled={busy}
+                      title={
+                        record.kind === 'local'
+                          ? record.path || record.name
+                          : `${record.ssh?.username ?? ''}@${record.ssh?.host ?? ''}:${record.ssh?.port ?? 22}${record.dbPath ? ` · ${record.dbPath}` : ''}`
+                      }
+                    >
+                      {busy ? (
+                        <Loader2 size={12} className="spin" />
+                      ) : record.kind === 'local' ? (
+                        <HardDrive size={13} className="src__icon" />
+                      ) : (
+                        <Server size={13} className="src__icon" />
+                      )}
+                      <span className="src__name">{record.name}</span>
+                      {opened && <span className="dot dot--live" />}
+                      {!opened && live && <span className="dot" title="已连接" />}
+                    </button>
+                    <span
+                      className="conn-record__del"
+                      role="button"
+                      title="删除连接"
+                      data-testid={`delete-record-${record.id}`}
+                      onClick={e => {
+                        e.stopPropagation()
+                        void handleDeleteRecord(record)
+                      }}
+                    >
+                      <X size={12} />
+                    </span>
+                  </div>
+
+                  {stop && (
+                    <div className="db-tables">
+                      <button className="db-tables__head" onContextMenu={handleTablesHeaderContextMenu}>
+                        <Table size={12} />
+                        <span>表</span>
+                        <span className="mono">{stop.db.tables.length}</span>
+                        <span className="db-tables__add">
+                          <PlusCircle
+                            size={12}
+                            onClick={e => {
+                              e.stopPropagation()
+                              handleNewTable()
+                            }}
+                          />
+                        </span>
+                      </button>
+                      {stop.db.tables.length === 0 && <div className="db-tables__empty">没有表</div>}
+                      {stop.db.tables.map(table => {
+                        const active = tabs.some(
+                          t => t.stopId === stop.id && t.tableName === table.name && t.id === activeTabId,
+                        )
+                        return (
+                          <button
+                            key={table.name}
+                            className={`db-table ${active ? 'is-active' : ''}`}
+                            onDoubleClick={() => openTable(stop.id, table.name)}
+                            onClick={() => setSelectedTable(table.name)}
+                            onContextMenu={e => handleTableContextMenu(e, table.name)}
+                            title={table.name}
+                          >
+                            <FileSpreadsheet size={12} />
+                            <span className="db-table__name">{table.name}</span>
+                            {table.rowCount !== undefined && (
+                              <span className="db-table__count mono">{table.rowCount}</span>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
                   )}
-                </button>
+                </div>
               )
             })}
 
-            {savedConnections.length === 0 && <div className="src-empty">还没有保存的服务器</div>}
-
-            <button className="src-add" onClick={() => setShowAddConnection(true)}>
-              <Link2 size={13} />
-              添加连接
-            </button>
-          </div>
-
-          {/* 当前连接下的数据库与表 */}
-          <div className="src-group">
-            <div className="src-group__head">
-              <span className="src-group__label">数据库</span>
-              <span className="src-group__count mono">{stops.length}</span>
-            </div>
-            {stops.map(stop => (
-              <div key={stop.id} className="db-stop">
-                <button
-                  data-selected={stop.isCurrent}
-                  className="src src--db"
-                  onClick={() => selectStop(stop.id)}
-                  title={stop.db.path}
-                >
-                  <ChevronDown
-                    size={12}
-                    onClick={e => {
-                      e.stopPropagation()
-                      toggleTable(stop.id)
-                    }}
-                  />
-                  <Database size={13} className="src__icon" />
-                  <span className="src__name">{stop.db.name}</span>
-                  <span className="src__badge src__badge--idle mono">{stop.db.tables.length}</span>
-                  <X
-                    size={12}
-                    className="src__x"
-                    onClick={e => {
-                      e.stopPropagation()
-                      removeStop(stop.db.path)
-                    }}
-                  />
-                </button>
-
-                <div className="db-tables">
-                  <button className="db-tables__head" onContextMenu={handleTablesHeaderContextMenu}>
-                    <Table size={12} />
-                    <span>表</span>
-                    <span className="mono">{stop.db.tables.length}</span>
-                    <span className="db-tables__add">
-                      <PlusCircle
-                        size={12}
-                        onClick={e => {
-                          e.stopPropagation()
-                          handleNewTable()
-                        }}
-                      />
-                    </span>
-                  </button>
-                  {stop.db.tables.length === 0 && <div className="db-tables__empty">没有表</div>}
-                  {stop.db.tables.map(table => {
-                    const active = tabs.some(t => t.stopId === stop.id && t.tableName === table.name && t.id === activeTabId)
-                    return (
-                      <button
-                        key={table.name}
-                        className={`db-table ${active ? 'is-active' : ''}`}
-                        onDoubleClick={() => openTable(stop.id, table.name)}
-                        onClick={() => setSelectedTable(table.name)}
-                        onContextMenu={e => handleTableContextMenu(e, table.name)}
-                        title={table.name}
-                      >
-                        <FileSpreadsheet size={12} />
-                        <span className="db-table__name">{table.name}</span>
-                        {table.rowCount !== undefined && <span className="db-table__count mono">{table.rowCount}</span>}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            ))}
-
-            {stops.length === 0 && (
-              <div className="src-empty">
-                {activeConnection ? '还没有打开数据库' : '请先选择一个连接'}
-              </div>
+            {connectionRecords.length === 0 && (
+              <div className="src-empty">还没有连接，点右上角 + 添加</div>
             )}
-
-            <button className="src-add" onClick={openDbModal} disabled={!activeConnection}>
-              <FolderOpen size={13} />
-              添加数据库
-            </button>
           </div>
         </div>
       </aside>
@@ -1455,12 +1507,12 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
           </>
         ) : (
           <EmptyState
-            icon={activeConnection ? FolderOpen : WifiOff}
-            title={activeConnection ? '还没有打开的数据库' : '还没有连接'}
+            icon={connectionRecords.length === 0 ? WifiOff : FolderOpen}
+            title={connectionRecords.length === 0 ? '还没有连接' : '还没有打开的数据库'}
             hint={
-              activeConnection
-                ? '在左侧「数据库」分组点击「添加数据库」，选择服务器文件或本机 SQLite 文件'
-                : '在左侧「连接」分组添加一个 SSH 服务器，或直接打开本地 SQLite 文件'
+              connectionRecords.length === 0
+                ? '点左上角「连接」右侧的 + 添加本地文件或远程服务器'
+                : '双击左侧任意一条连接即可打开'
             }
             action={
               <button className="btn btn--sm btn--primary" onClick={() => setShowAddConnection(true)}>
@@ -1498,8 +1550,8 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         <div className="modal" onClick={() => setShowOpenDbModal(false)}>
           <div className="modal__panel" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
             <div className="modal__head">
-              <span className="modal__title">打开数据库</span>
-              <button className="icon-btn" onClick={() => setShowOpenDbModal(false)}>
+              <span className="modal__title">{openDbRecord ? `选择「${openDbRecord.name}」的数据库` : '打开数据库'}</span>
+              <button className="icon-btn" onClick={() => { setShowOpenDbModal(false); setOpenDbRecordId(null) }}>
                 <X size={14} />
               </button>
             </div>
@@ -1532,7 +1584,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
               </div>
             </div>
             <div className="modal__foot">
-              <button className="btn btn--sm btn--ghost" onClick={() => setShowOpenDbModal(false)}>
+              <button className="btn btn--sm btn--ghost" onClick={() => { setShowOpenDbModal(false); setOpenDbRecordId(null) }}>
                 取消
               </button>
               <button className="btn btn--sm btn--primary" onClick={loadDatabase} disabled={loadingTables}>
@@ -1577,10 +1629,10 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         </div>
       )}
 
-      {showFileBrowser && activeConnection && (
+      {showFileBrowser && openDbConnectionId && (
         <FileBrowser
           isOpen={showFileBrowser}
-          connectionId={activeConnection.id}
+          connectionId={openDbConnectionId}
           onClose={() => setShowFileBrowser(false)}
           onSelect={path => {
             setDbPath(path)
@@ -1620,18 +1672,71 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       <AddConnectionDialog
         open={showAddConnection}
         onClose={() => setShowAddConnection(false)}
-        localBusy={localBusy}
         onPickSsh={() => {
           setShowAddConnection(false)
           setShowSshForm(true)
         }}
-        onPickLocal={handleOpenLocalFiles}
+        onPickLocal={handleAddLocal}
+      />
+
+      <LocalRecordDialog
+        open={showLocalDialog}
+        path={localDraftPath}
+        onClose={() => setShowLocalDialog(false)}
+        onPickFile={handlePickLocalFile}
+        onSave={handleSaveLocalRecord}
       />
 
       <ConnectionFormModal
         open={showSshForm}
         onClose={() => setShowSshForm(false)}
-        onConnected={handleSshConnected}
+        onSaved={(record) => {
+          setShowSshForm(false)
+          flash('ok', `已添加连接「${record.name}」`)
+        }}
+      />
+
+      <ContextMenu
+        isOpen={recordMenu.isOpen}
+        x={recordMenu.x}
+        y={recordMenu.y}
+        onClose={() => setRecordMenu(prev => ({ ...prev, isOpen: false }))}
+        items={recordMenu.record ? [
+          {
+            label: stops.some(s => s.id === recordMenu.record!.id) ? '切换到此库' : '打开连接',
+            icon: <FolderOpen size={14} />,
+            onClick: () => void openRecord(recordMenu.record!),
+          },
+          ...(stops.some(s => s.id === recordMenu.record!.id)
+            ? [{
+                label: '关闭连接',
+                icon: <Power size={14} />,
+                onClick: () => void closeStop(recordMenu.record!.id),
+              }]
+            : []),
+          ...(recordMenu.record.kind === 'ssh'
+            ? [{
+                label: '更换数据库',
+                icon: <FolderTree size={14} />,
+                onClick: async () => {
+                  const record = recordMenu.record!
+                  const connId = await ensureRecordConnection(record)
+                  if (connId) openDbModalFor(record)
+                },
+              }]
+            : []),
+          {
+            label: '重命名',
+            icon: <Pencil size={14} />,
+            onClick: () => handleRenameRecord(recordMenu.record!),
+          },
+          {
+            label: '删除连接',
+            icon: <Trash size={14} />,
+            danger: true,
+            onClick: () => void handleDeleteRecord(recordMenu.record!),
+          },
+        ] : []}
       />
     </div>
   )

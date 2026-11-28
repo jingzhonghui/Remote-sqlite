@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Loader2, X } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
-import { connectSsh } from '../lib/connectSsh'
-import type { SSHConfig } from '../types'
+import type { ConnectionRecord, SSHConfig } from '../types'
 
 const EMPTY_FORM: SSHConfig = {
   name: '',
@@ -22,28 +21,26 @@ const AUTH_OPTIONS: Array<{ value: SSHConfig['authType']; label: string }> = [
 
 interface ConnectionFormModalProps {
   open: boolean
-  /** 传入表示编辑已有配置 */
-  initial?: SSHConfig | null
+  /** 传入表示编辑已有记录 */
+  initial?: ConnectionRecord | null
   onClose: () => void
-  /** 保存成功后回调（不连接） */
-  onSaved?: (config: SSHConfig) => void
-  /** 「保存并连接」成功后回调 */
-  onConnected?: (config: SSHConfig, connectionId: string) => void
+  /** 保存成功后回调 */
+  onSaved?: (record: ConnectionRecord) => void
 }
 
 /**
- * SSH 连接配置表单。与连接管理页共用同一套字段与校验，
- * 数据浏览页通过它完成「新建连接 → 保存并连接」的闭环。
+ * SSH 连接记录表单：一条记录 = 一台服务器上的一个 .db 文件。
+ * 远端库路径可以留空，首次双击记录时再选。
  */
 export default function ConnectionFormModal({
   open,
   initial,
   onClose,
   onSaved,
-  onConnected,
 }: ConnectionFormModalProps) {
   const [formData, setFormData] = useState<SSHConfig>(EMPTY_FORM)
-  const [busy, setBusy] = useState<'test' | 'save' | 'connect' | null>(null)
+  const [dbPath, setDbPath] = useState('')
+  const [busy, setBusy] = useState<'test' | 'save' | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -52,7 +49,9 @@ export default function ConnectionFormModal({
 
   useEffect(() => {
     if (!open) return
-    setFormData(initial ? { ...EMPTY_FORM, ...initial } : EMPTY_FORM)
+    const ssh = initial?.ssh
+    setFormData(ssh ? { ...EMPTY_FORM, ...ssh, name: initial?.name || ssh.name } : EMPTY_FORM)
+    setDbPath(initial?.dbPath ?? '')
     setBusy(null)
     setError('')
     setNotice('')
@@ -76,16 +75,6 @@ export default function ConnectionFormModal({
     if (formData.authType === 'password' && !formData.password) return '请填写密码'
     if (formData.authType === 'privateKey' && !formData.privateKey?.trim()) return '请填写私钥内容'
     return ''
-  }
-
-  /** 落库（新建或更新），返回带 id 的完整配置 */
-  const persist = (): SSHConfig => {
-    const id = editingId || formData.id || `conn_${Date.now()}`
-    const config: SSHConfig = { ...formData, id }
-    const store = useAppStore.getState()
-    if (editingId) store.updateConnection(editingId, config)
-    else store.addConnection(config)
-    return config
   }
 
   const handleTest = async () => {
@@ -115,29 +104,20 @@ export default function ConnectionFormModal({
       return
     }
     setBusy('save')
-    const config = persist()
-    setBusy(null)
-    onSaved?.(config)
-    onClose()
-  }
-
-  const handleSaveAndConnect = async () => {
-    const message = validate()
-    if (message) {
-      setError(message)
-      return
+    const id = editingId || `conn_${Date.now()}`
+    const name = formData.name.trim()
+    const ssh: SSHConfig = { ...formData, id, name }
+    const record: ConnectionRecord = {
+      id,
+      kind: 'ssh',
+      name,
+      ssh,
+      dbPath: dbPath.trim() || undefined,
+      createdAt: initial?.createdAt ?? Date.now(),
     }
-    setError('')
-    setNotice('')
-    setBusy('connect')
-    const config = persist()
-    const outcome = await connectSsh(config)
+    useAppStore.getState().addConnectionRecord(record)
     setBusy(null)
-    if (!outcome.success) {
-      setError(outcome.message)
-      return
-    }
-    onConnected?.(config, outcome.connectionId || config.id || '')
+    onSaved?.(record)
     onClose()
   }
 
@@ -150,7 +130,7 @@ export default function ConnectionFormModal({
     >
       <div className="modal__panel" role="dialog" aria-modal="true" style={{ width: 480 }} data-testid="ssh-form">
         <div className="modal__head">
-          <h2 className="modal__title">{editingId ? '编辑连接' : '新建 SSH 连接'}</h2>
+          <h2 className="modal__title">{editingId ? '编辑连接' : '添加远程连接'}</h2>
           <button type="button" className="btn btn--ghost btn--sm" onClick={onClose} title="关闭" disabled={disabled}>
             <X size={15} strokeWidth={1.6} />
           </button>
@@ -172,7 +152,7 @@ export default function ConnectionFormModal({
                 className="input"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                placeholder="生产服务器"
+                placeholder="生产服务器 · main.db"
                 autoFocus
               />
             </div>
@@ -282,6 +262,20 @@ export default function ConnectionFormModal({
               </>
             )}
 
+            <div className="form-field">
+              <label className="form-label" htmlFor="conn-dbpath">
+                数据库路径
+              </label>
+              <input
+                id="conn-dbpath"
+                className="input mono"
+                value={dbPath}
+                onChange={(e) => setDbPath(e.target.value)}
+                placeholder="/var/lib/app.db"
+              />
+              <p className="form-field__hint">留空也可保存，首次双击记录时再选择远端 .db 文件。</p>
+            </div>
+
             {error && <div className="form-field__error">{error}</div>}
             {notice && <div className="form-field__hint" style={{ color: 'var(--accent)' }}>{notice}</div>}
           </div>
@@ -295,13 +289,9 @@ export default function ConnectionFormModal({
             <button type="button" className="btn" onClick={onClose} disabled={disabled}>
               取消
             </button>
-            <button type="submit" className="btn" disabled={disabled}>
+            <button type="submit" className="btn btn--primary" disabled={disabled} data-testid="save-ssh-record">
               {busy === 'save' && <Loader2 size={13} className="spin" />}
-              {editingId ? '保存' : '仅保存'}
-            </button>
-            <button type="button" className="btn btn--primary" onClick={handleSaveAndConnect} disabled={disabled}>
-              {busy === 'connect' && <Loader2 size={13} className="spin" />}
-              保存并连接
+              保存
             </button>
           </div>
         </form>

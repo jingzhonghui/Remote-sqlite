@@ -1,11 +1,10 @@
-import { ChevronRight, HardDrive, Loader2, Server, X } from 'lucide-react'
+import { ChevronRight, HardDrive, Server, X } from 'lucide-react'
 
 interface AddConnectionDialogProps {
   open: boolean
   onClose: () => void
   onPickSsh: () => void
   onPickLocal: () => void
-  localBusy?: boolean
 }
 
 /**
@@ -17,7 +16,6 @@ export default function AddConnectionDialog({
   onClose,
   onPickSsh,
   onPickLocal,
-  localBusy = false,
 }: AddConnectionDialogProps) {
   if (!open) return null
 
@@ -63,10 +61,9 @@ export default function AddConnectionDialog({
               className="conn-pick"
               data-testid="pick-local"
               onClick={onPickLocal}
-              disabled={localBusy}
             >
               <span className="conn-pick__icon">
-                {localBusy ? <Loader2 size={20} className="spin" /> : <HardDrive size={20} strokeWidth={1.6} />}
+                <HardDrive size={20} strokeWidth={1.6} />
               </span>
               <span className="conn-pick__text">
                 <span className="conn-pick__title">本地 SQLite 文件</span>

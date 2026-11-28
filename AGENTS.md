@@ -33,7 +33,7 @@ remote-sqlite/
 ├── src/                      # 渲染进程 (React)
 │   ├── lib/bridge/index.ts   # ⭐ 注入 window.electronAPI 的兼容层
 │   ├── components/
-│   ├── pages/                # ConnectionPage / DatabasePage / SqlEditorPage / TableDesignerPage
+│   ├── pages/                # DatabasePage / SqlEditorPage / TableDesignerPage
 │   ├── stores/               # Zustand 状态管理
 │   ├── styles/               # 按页面拆分的 CSS
 │   └── types/
@@ -86,15 +86,24 @@ pnpm run tauri:build:linux    # AppImage + deb + rpm
 - 暴露四个命名空间：`ssh` / `sqlite` / `file` / `ai`，与原 Electron preload 的 API 形状保持一致
 - 后端 command 名与前端调用名**不需要相同**，映射集中在 bridge 内
 
-### 连接入口（0.9.x 第二轮调整）
+### 连接入口（0.9.x 第三轮调整：一条记录 = 一个库）
 
-- 主导航只有三个页面：**数据浏览 / SQL 编辑器 / 可视化建表**
-- 连接操作全部收在数据页左侧对象浏览器：
-  - 「连接」分组列出本地文件 + 已保存的服务器，点击在线项切换、离线项自动连接
-  - 组头 `+` 打开 `AddConnectionDialog`（先选 SSH / 本地文件），SSH 走 `ConnectionFormModal`（保存 / 保存并连接）
-  - 组头齿轮进入 `ConnectionPage`（编辑 / 删除 / 测试 / 详情），该页有「返回数据页」按钮
-- 复用逻辑在 `src/lib/connectSsh.ts`（连接 + 加入连接池 + 恢复上次打开的库）
+- 主导航只有三个页面：**数据浏览 / SQL 编辑器 / 可视化建表**；连接管理页已删除
+- 数据页左侧**只有一个「连接」分组**，每条记录对应一个具体的数据库：
+  - 本地记录：指向一个本机 `.db`（`kind:'local'` + `path`）
+  - 远程记录：一台 SSH 服务器上的一个远端 `.db`（`kind:'ssh'` + `ssh` 配置 + `dbPath`；`dbPath` 可留空，首次双击时再选）
+- 组头只有唯一的 `+`（`data-testid="add-connection-btn"`）→ `AddConnectionDialog` 先选方式：
+  - 本地：系统选文件 → `LocalRecordDialog` 命名（默认文件名，可改）→ 保存并直接打开
+  - 远程：`ConnectionFormModal`（名称 / 主机 / 端口 / 用户 / 认证 / 数据库路径）→ **只保存记录，不连接**
+- 交互：**单击选中、双击打开**；已打开的记录双击只聚焦不重连
+  - 右键菜单：打开 / 关闭连接 / 更换数据库（仅远程）/ 重命名 / 删除
+  - 悬停行尾 `×` 删除；若该记录已打开，确认框会提示「正在使用，删除将先关闭连接」，确认后先 `closeStop` 再删记录
+- 本地记录的后端 `connectionId` 仍是固定的 `'local'`（Rust `sqlite.rs::is_local` 只认它）；记录名只是前端一层命名，不要给本地记录分配独立后端 id
+- 已打开库通过 `DatabaseInfo.recordId` 挂到记录下（`DbStop.id === recordId`），表查询一律用 `stop.db.connectionId`，不要用全局 `activeConnectionId`
+- 复用逻辑在 `src/lib/connectSsh.ts`（连接 + 加入连接池 + 恢复上次打开的库），连接池 `configId` 与记录 id 一致
+- 持久化：`connectionRecords`（`version: 1`），旧 `savedConnections` + `databases` 由 `useAppStore.ts::migrateLegacyState` 一次性迁移并回填 `recordId`
 - 空状态统一用 `src/components/EmptyState.tsx` + `.empty-state` 样式，不要在各页重复写 `.ed-blank` / `.ds-empty` / `.db-empty-state`
+- **`src/styles/connection.css` 由 `DatabasePage.tsx` 引入**：它提供 `.src-group` / `.src` 等对象浏览器样式；删页面时注意共享样式表会一起失效
 
 ## 架构要点
 
@@ -109,7 +118,8 @@ React → window.electronAPI.sqlite.query() → bridge → invoke('sqlite_query'
 
 ### 状态管理
 
-- Zustand + persist，存储键 `remote-sqlite-storage`，持久化 `savedConnections`、`savedQueries`
+- Zustand + persist，存储键 `remote-sqlite-storage`，持久化 `connectionRecords`、`savedQueries`、`databases`、`currentDatabase`
+- persist `version: 1` + `migrate`：把旧的 `savedConnections`（SSH 列表）+ `databases` 合并成「一条记录 = 一个库」的 `connectionRecords`，并回填 `databases[].recordId`
 - 配置（主题/字号/AI 设置）落盘在 Tauri 的 app config 目录
 
 ### 远程命令执行流程
@@ -177,6 +187,11 @@ GitHub Actions (`.github/workflows/release.yml`)：
     `Failed to create webview: WebView2 error: WindowsError(HRESULT(0x800700AA)「请求的资源在使用中」)`。
     `src-tauri/.cargo/config.toml` 已用 `WEBVIEW2_USER_DATA_FOLDER = { value = "target/dev-webview", relative = true }` 让 dev 走 `src-tauri/target/dev-webview`；该 `[env]` 只在 cargo 运行时生效，不影响打包产物。
     副作用：dev 窗口的 `localStorage` 独立，看不到正式版已保存的连接列表。
+14. **从 E: 盘直接运行 release exe 会报 0x800700AA**：exe 在 E: 而 WebView2 数据目录在默认的 C:（`%LOCALAPPDATA%\com.jzh.remotesqlite`）时，创建 webview 抛 `ERROR_BUSY`。已实测：旧构建同样失败，与本轮代码无关；把 exe 复制到 C: 或把 `WEBVIEW2_USER_DATA_FOLDER` 指到 E: 同盘目录即可启动（dev 走 `target/dev-webview` 正因如此才一直正常）。NSIS 安装版默认装到 C:，不受影响。
+    ```powershell
+    $env:WEBVIEW2_USER_DATA_FOLDER = "E:\code\Remote-sqlite\.tmpwork\relrun\webview-data"
+    .\src-tauri\target\release\remote-sqlite.exe
+    ```
 
 ## 文档参考
 

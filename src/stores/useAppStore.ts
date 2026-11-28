@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { SSHConfig, Connection, ConnectionPool, DatabaseInfo, SqlHistory, TableDesign, DesignerTab, TableInfo } from '../types'
+import type { SSHConfig, Connection, ConnectionPool, DatabaseInfo, SqlHistory, TableDesign, DesignerTab, TableInfo, ConnectionRecord } from '../types'
 import { LOCAL_CONNECTION_ID } from '../types'
 import type { AIConfig, ChatSession } from '../types/ai'
 import { DEFAULT_AI_CONFIG } from '../types/ai'
@@ -9,7 +9,7 @@ export type Theme = 'dark' | 'light'
 
 /** 跨页导航目标：tab 是目标页，其余字段是目标页可消费的上下文 */
 export interface NavTarget {
-  tab: 'connection' | 'database' | 'sql' | 'designer'
+  tab: 'database' | 'sql' | 'designer'
   table?: string
   connectionId?: string
   path?: string
@@ -32,6 +32,90 @@ export const LOCAL_PSEUDO_CONNECTION: Connection = {
   connectedAt: new Date(),
 }
 
+function fileNameOf(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() || path
+}
+
+/**
+ * 旧版本（version 0）只有 savedConnections（SSH 列表）+ databases（已打开库）。
+ * 新版把两者合并成「连接记录」：一条记录 = 一个库。
+ *
+ * 迁移时同时给 databases 回填 recordId，保证左栏能把已打开的库挂到对应记录下。
+ * 只做一次（通过 persist 的 version 门控），因此可以安全使用序号生成 id。
+ */
+function migrateLegacyState(persisted: unknown): any {
+  const state: any = { ...(persisted as any) }
+  if (Array.isArray(state.connectionRecords)) return state
+
+  const savedConfigs: SSHConfig[] = Array.isArray(state.savedConnections) ? state.savedConnections : []
+  const oldDatabases: DatabaseInfo[] = Array.isArray(state.databases) ? state.databases : []
+  const records: ConnectionRecord[] = []
+  const seen = new Set<string>()
+  const now = Date.now()
+
+  const push = (record: ConnectionRecord) => {
+    const key = `${record.kind}|${record.path ?? ''}|${record.ssh?.id ?? ''}|${record.dbPath ?? ''}`
+    if (seen.has(key)) return
+    seen.add(key)
+    records.push(record)
+  }
+
+  // 本地库：每个 .db 一条记录，名字取文件名
+  for (const db of oldDatabases) {
+    if (db.connectionId !== LOCAL_CONNECTION_ID || !db.path) continue
+    push({
+      id: `local_${db.path}`,
+      kind: 'local',
+      name: db.name || fileNameOf(db.path),
+      path: db.path,
+      createdAt: now,
+    })
+  }
+
+  // SSH 配置：没有打开过库 → 一条待选库记录；打开过 → 每个库一条
+  for (const config of savedConfigs) {
+    const configId = config.id || `conn_${now}_${records.length}`
+    const sshConfig: SSHConfig = { ...config, id: configId }
+    const opened = oldDatabases.filter((db) => db.connectionId === configId && db.path)
+
+    if (opened.length === 0) {
+      push({
+        id: configId,
+        kind: 'ssh',
+        name: config.name || config.host,
+        ssh: sshConfig,
+        createdAt: now,
+      })
+      continue
+    }
+
+    opened.forEach((db, index) => {
+      push({
+        id: opened.length === 1 ? configId : `${configId}__${index}`,
+        kind: 'ssh',
+        name: opened.length === 1 ? config.name : `${config.name} · ${fileNameOf(db.path)}`,
+        ssh: sshConfig,
+        dbPath: db.path,
+        createdAt: now,
+      })
+    })
+  }
+
+  const databases = oldDatabases.map((db) => {
+    if (db.connectionId === LOCAL_CONNECTION_ID) {
+      const record = records.find((r) => r.kind === 'local' && r.path === db.path)
+      return record ? { ...db, recordId: record.id } : db
+    }
+    const record = records.find(
+      (r) => r.kind === 'ssh' && r.dbPath === db.path && r.ssh?.id === db.connectionId,
+    )
+    return record ? { ...db, recordId: record.id } : db
+  })
+
+  const { savedConnections: _discarded, ...rest } = state
+  return { ...rest, connectionRecords: records, databases }
+}
+
 interface AppState {
   // 主题
   theme: Theme
@@ -39,8 +123,8 @@ interface AppState {
   // 字体大小
   fontSize: number
   
-  // SSH 连接
-  savedConnections: SSHConfig[]
+  // 连接记录：用户命名的「一条记录 = 一个库」，本地与远程统一
+  connectionRecords: ConnectionRecord[]
   connectionPool: ConnectionPool  // 连接池管理多个活跃连接
   activeConnectionId: string | null  // 当前选中的连接ID
   
@@ -65,14 +149,14 @@ interface AppState {
   aiSessions: ChatSession[]
   currentAISessionId: string | null
   
-  // Actions - 连接管理
-  addConnection: (config: SSHConfig) => void
-  removeConnection: (id: string) => void
-  updateConnection: (id: string, config: Partial<SSHConfig>) => void
+  // Actions - 连接记录
+  addConnectionRecord: (record: ConnectionRecord) => void
+  updateConnectionRecord: (id: string, patch: Partial<ConnectionRecord>) => void
+  removeConnectionRecord: (id: string) => void
   
   // Actions - 连接池
   addToPool: (connection: Connection) => void
-  removeFromPool: (connectionId: string) => void
+  removeFromPool: (connectionId: string) => Promise<void>
   updatePoolConnection: (connectionId: string, updates: Partial<Connection>) => void
   setActiveConnectionId: (connectionId: string | null) => void
   getActiveConnection: () => Connection | null
@@ -128,7 +212,7 @@ export const useAppStore = create<AppState>()(
       // Initial state
       theme: 'dark',
       fontSize: 14,
-      savedConnections: [],
+      connectionRecords: [],
       connectionPool: { connections: [LOCAL_PSEUDO_CONNECTION], activeConnectionId: LOCAL_CONNECTION_ID },
       activeConnectionId: LOCAL_CONNECTION_ID,
       databases: [],
@@ -147,49 +231,25 @@ export const useAppStore = create<AppState>()(
 
       navigateTarget: null,
 
-      // Actions - 连接管理
-      addConnection: (config) =>
+      // Actions - 连接记录
+      addConnectionRecord: (record) =>
+        set((state) => {
+          const exists = state.connectionRecords.find((r) => r.id === record.id)
+          return {
+            connectionRecords: exists
+              ? state.connectionRecords.map((r) => (r.id === record.id ? { ...r, ...record } : r))
+              : [...state.connectionRecords, record],
+          }
+        }),
+
+      updateConnectionRecord: (id, patch) =>
         set((state) => ({
-          savedConnections: [...state.savedConnections, { ...config, id: config.id || `conn_${Date.now()}` }],
+          connectionRecords: state.connectionRecords.map((r) => (r.id === id ? { ...r, ...patch } : r)),
         })),
 
-      removeConnection: async (id) => {
-        // 如果连接在池中，先断开
-        const pool = get().connectionPool
-        const connInPool = pool.connections.find(c => c.configId === id)
-        if (connInPool && connInPool.kind !== 'local') {
-          try {
-            await window.electronAPI.ssh.disconnect(connInPool.id)
-          } catch (e) {
-            console.error('断开连接失败:', e)
-          }
-        }
-        // 移除连接配置
+      removeConnectionRecord: (id) =>
         set((state) => ({
-          savedConnections: state.savedConnections.filter((c) => c.id !== id),
-          // 同时从连接池移除
-          connectionPool: {
-            ...state.connectionPool,
-            connections: state.connectionPool.connections.filter(c => c.configId !== id),
-            activeConnectionId: state.connectionPool.activeConnectionId === connInPool?.id 
-              ? state.connectionPool.connections.find(c => c.configId !== id)?.id || null 
-              : state.connectionPool.activeConnectionId,
-          },
-          // 移除相关数据库
-          databases: state.databases.filter(db => db.connectionId !== connInPool?.id),
-          // 如果当前数据库属于被删除的连接，清空
-          currentDatabase: state.currentDatabase?.connectionId === connInPool?.id ? null : state.currentDatabase,
-          activeConnectionId: state.activeConnectionId === connInPool?.id 
-            ? pool.connections.find(c => c.configId !== id)?.id || null 
-            : state.activeConnectionId,
-        }))
-      },
-
-      updateConnection: (id, config) =>
-        set((state) => ({
-          savedConnections: state.savedConnections.map((c) =>
-            c.id === id ? { ...c, ...config } : c
-          ),
+          connectionRecords: state.connectionRecords.filter((r) => r.id !== id),
         })),
 
       // Actions - 连接池
@@ -471,10 +531,12 @@ export const useAppStore = create<AppState>()(
     }),
     {
       name: 'remote-sqlite-storage',
+      version: 1,
+      migrate: (persisted) => migrateLegacyState(persisted),
       partialize: (state) => ({
         theme: state.theme,
         fontSize: state.fontSize,
-        savedConnections: state.savedConnections,
+        connectionRecords: state.connectionRecords,
         savedQueries: state.savedQueries,
         databases: state.databases,
         currentDatabase: state.currentDatabase,

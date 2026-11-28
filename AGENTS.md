@@ -144,21 +144,39 @@ GitHub Actions (`.github/workflows/release.yml`)：
 ## 常见陷阱
 
 1. **裸 `cargo build` 产出的 exe 不能用**：没有注入前端产物，运行时会回退到 `devUrl`（localhost:5280）。验证必须用 `pnpm exec tauri build`。
-2. **cargo 需要 vcvars 环境**：`cl.exe` 不在默认 PATH。
+2. **cargo 必须能在 PATH 里找到**：`%USERPROFILE%\.cargo\bin` 由 rustup 写入用户 PATH，但 Windows 的 `explorer.exe` 会一直持有登录时的旧 PATH 快照，**重启 VS Code 也未必生效**。报「无法将 cargo 项识别为 cmdlet」或 `failed to run 'cargo metadata' ... program not found` 时，临时解法：
+   ```powershell
+   $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
+   ```
+   彻底解法：注销重登（或重启资源管理器后再开终端）。
+3. **vcvars 不是必需的**：普通终端里 `cl.exe` / `link.exe` 都不在 PATH 时，rustc / cc-rs 也能通过注册表找到 MSVC 工具链并编译 C 依赖。只有真的报 `link.exe` / `cl.exe` not found 时才需要：
    ```bat
    call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
    ```
-3. **`russh` 不能用默认特性**（默认 `aws-lc-rs` 需要 NASM）：
+4. **dev 构建必须关掉依赖的 debug 信息，否则 ring 编译失败**：本机 MSVC 14.44.35207 下，cc-rs 以 `/Z7` 编译 `ring` 的 C 源码会抛
+   `cl: 命令行 error D8050 :无法执行 c1.dll: 未能将命令行放入调试记录中`。
+   已实测排除：缺 vcvars（带 vcvars 仍失败）、路径/磁盘、`CFLAGS` 写法。唯一变量是 `/Z7`。
+   `src-tauri/Cargo.toml` 因此固定配置：
+   ```toml
+   [profile.dev.package."*"]
+   debug = false
+   ```
+   依赖不带 `/Z7`，本项目自身代码仍有 debug 信息。若把这段删掉，`pnpm run tauri:dev` 会重新踩 D8050。诊断手法：`CARGO_PROFILE_DEV_DEBUG=0 cargo build`。
+5. **`russh` 不能用默认特性**（默认 `aws-lc-rs` 需要 NASM）：
    ```toml
    russh = { version = "0.60", default-features = false, features = ["ring", "flate2", "rsa"] }
    ```
-4. **全局 `.input` / `.select` 是 `width: 100%`**：需要固定宽度时用双类选择器（`.input.pill-add__val`）并加 `!important`，否则样式会被覆盖。
-5. **工具提示包装层不要写 `w-full`**：`Tooltip` 触发层若占满宽度，会把 flex 行内的标题挤压成竖排。
-6. **远端 sqlite3 3.45.1 的 `-json` 把 BLOB 输出为 `u0000uffffffff`**：非 `0x` 形式，与旧 Electron 版一致；需精确取值时改写 SQL 用 `quote(col)`。
-7. **统计内存不要按进程名**：`msedgewebview2.exe` 里有 Windows 系统自己的实例，必须按 `remote-sqlite.exe` 的进程树递归统计；清理时只 `taskkill /IM remote-sqlite.exe /T`。
-8. **`loadTableData` 不能用旧闭包里的 `tabs` 查表**：新建标签页是在 `setTabs` 之后用 `setTimeout` 加载数据，此时组件还没重新渲染，`tabs.find` 找不到新记录，数据会永远不加载。创建时把 tab 对象显式传给 `loadTableData(tabId, override, tab)`。
-9. **Monaco 的 15s 超时不能从应用启动计时**：SQL 页在后台以 `display:none` 挂载，若从启动就开始计时，用户晚点打开就会被误判为「加载失败」并永久降级成 textarea。`SqlEditorPage` 通过 `active` prop 只在页面可见后开始计时。
-10. **Monaco worker 必须本地打包**：`main.tsx` 里设置 `MonacoEnvironment.getWorker`（`?worker` 导入 `editor.worker`），否则回退主线程会告警并在长 SQL 时卡 UI。
+6. **全局 `.input` / `.select` 是 `width: 100%`**：需要固定宽度时用双类选择器（`.input.pill-add__val`）并加 `!important`，否则样式会被覆盖。
+7. **工具提示包装层不要写 `w-full`**：`Tooltip` 触发层若占满宽度，会把 flex 行内的标题挤压成竖排。
+8. **远端 sqlite3 3.45.1 的 `-json` 把 BLOB 输出为 `u0000uffffffff`**：非 `0x` 形式，与旧 Electron 版一致；需精确取值时改写 SQL 用 `quote(col)`。
+9. **统计内存不要按进程名**：`msedgewebview2.exe` 里有 Windows 系统自己的实例，必须按 `remote-sqlite.exe` 的进程树递归统计；清理时只 `taskkill /IM remote-sqlite.exe /T`。
+10. **`loadTableData` 不能用旧闭包里的 `tabs` 查表**：新建标签页是在 `setTabs` 之后用 `setTimeout` 加载数据，此时组件还没重新渲染，`tabs.find` 找不到新记录，数据会永远不加载。创建时把 tab 对象显式传给 `loadTableData(tabId, override, tab)`。
+11. **Monaco 的 15s 超时不能从应用启动计时**：SQL 页在后台以 `display:none` 挂载，若从启动就开始计时，用户晚点打开就会被误判为「加载失败」并永久降级成 textarea。`SqlEditorPage` 通过 `active` prop 只在页面可见后开始计时。
+12. **Monaco worker 必须本地打包**：`main.tsx` 里设置 `MonacoEnvironment.getWorker`（`?worker` 导入 `editor.worker`），否则回退主线程会告警并在长 SQL 时卡 UI。
+13. **dev 模式要给 WebView2 独立数据目录**：`cargo run` 出来的 debug 版和已安装正式版默认共用 `%LOCALAPPDATA%\com.jzh.remotesqlite\EBWebView`，正式版运行过之后再起 dev 会 panic：
+    `Failed to create webview: WebView2 error: WindowsError(HRESULT(0x800700AA)「请求的资源在使用中」)`。
+    `src-tauri/.cargo/config.toml` 已用 `WEBVIEW2_USER_DATA_FOLDER = { value = "target/dev-webview", relative = true }` 让 dev 走 `src-tauri/target/dev-webview`；该 `[env]` 只在 cargo 运行时生效，不影响打包产物。
+    副作用：dev 窗口的 `localStorage` 独立，看不到正式版已保存的连接列表。
 
 ## 文档参考
 

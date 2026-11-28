@@ -53,6 +53,13 @@ keyring = { version = "3", features = ["windows-native", "apple-native", "sync-s
 # 默认不打包 sqlcipher 等额外能力
 default = []
 
+# 第三方依赖（含 ring / rusqlite 等 C 依赖）在 dev 下不生成 debug 信息。
+# 原因：本机 MSVC 14.44.35207 下，cc-rs 以 /Z7 编译 C 依赖时会失败：
+#   cl: 命令行 error D8050 :无法执行 c1.dll: 未能将命令行放入调试记录中
+# 关闭依赖的 debug 信息后，C 依赖不再带 /Z7，dev 构建正常；本项目自身代码仍保留 debug 信息。
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 opt-level = "s"
 lto = true

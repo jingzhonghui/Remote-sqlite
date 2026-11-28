@@ -32,12 +32,9 @@ export default function Layout({ children, currentTab, onTabChange }: LayoutProp
   const aiEnabled = useAppStore((state) => state.aiConfig.enabled)
   const theme = useAppStore((state) => state.theme)
   const setTheme = useAppStore((state) => state.setTheme)
-  const connections = useAppStore((state) => state.connectionPool.connections)
   const [aiWidth, setAiWidth] = useState(DEFAULT_AI_WIDTH)
   const [isResizing, setIsResizing] = useState(false)
   const resizeRef = useRef<HTMLDivElement>(null)
-
-  const connectedCount = connections.filter((c) => c.status === 'connected').length
 
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
@@ -101,17 +98,6 @@ export default function Layout({ children, currentTab, onTabChange }: LayoutProp
           </nav>
 
           <div className="rail-spacer" />
-
-          {/* 连接状态 */}
-          <div
-            className="rail-status"
-            title={connectedCount > 0 ? `${connectedCount} 个连接已建立` : '未连接'}
-          >
-            <span className={`dot ${connectedCount > 0 ? 'dot--live' : ''}`} />
-            <span className="rail-status-text">
-              {connectedCount > 0 ? `${connectedCount} SSH` : 'IDLE'}
-            </span>
-          </div>
 
           <div className="rail-nav">
             <button

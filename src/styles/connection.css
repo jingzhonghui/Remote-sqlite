@@ -734,6 +734,95 @@
   line-height: 1.6;
 }
 
+/* ------------------------------- 新建连接（左类型 / 右表单） ------------------------------- */
+.conn-new__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.conn-new__types {
+  flex: none;
+  width: 208px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: auto;
+  background: var(--surface-2);
+  border-right: 1px solid var(--line);
+}
+
+.conn-type {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  text-align: left;
+  color: var(--fg-muted);
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+
+.conn-type:hover {
+  background: var(--surface-3);
+  color: var(--fg);
+}
+
+.conn-type[data-active='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--fg);
+}
+
+.conn-type__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--fg-dim);
+}
+
+.conn-type[data-active='true'] .conn-type__icon {
+  color: var(--accent);
+}
+
+.conn-type__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.conn-type__title {
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.conn-type__desc {
+  font-size: var(--fs-11);
+  line-height: 1.4;
+  color: var(--fg-dim);
+}
+
+.conn-new__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.conn-new__form {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+
 /* ------------------------------- 连接表单 ------------------------------- */
 .conn-form {
   display: flex;

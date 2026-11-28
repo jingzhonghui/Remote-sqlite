@@ -9,9 +9,7 @@ import { Tooltip } from '../components/Tooltip'
 import FileBrowser from '../components/FileBrowser'
 import ContextMenu from '../components/ContextMenu'
 import EmptyState from '../components/EmptyState'
-import AddConnectionDialog from '../components/AddConnectionDialog'
-import ConnectionFormModal from '../components/ConnectionFormModal'
-import LocalRecordDialog from '../components/LocalRecordDialog'
+import NewConnectionDialog from '../components/NewConnectionDialog'
 import { connectSsh } from '../lib/connectSsh'
 import { basename } from '../utils/path'
 import { LOCAL_CONNECTION_ID } from '../types'
@@ -95,7 +93,6 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     setSelectedTable,
     setCurrentDatabase,
     setActiveConnectionId,
-    addConnectionRecord,
     updateConnectionRecord,
     removeConnectionRecord,
     addDatabase,
@@ -126,12 +123,9 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   const [dbPathError, setDbPathError] = useState('')
   const [showFileBrowser, setShowFileBrowser] = useState(false)
 
-  // 添加连接（选择方式 → 本地命名 / SSH 表单）
+  // 添加连接（单个弹窗：左选类型，右填信息）
   const [showAddConnection, setShowAddConnection] = useState(false)
-  const [showSshForm, setShowSshForm] = useState(false)
   const [connectingRecordId, setConnectingRecordId] = useState<string | null>(null)
-  const [localDraftPath, setLocalDraftPath] = useState('')
-  const [showLocalDialog, setShowLocalDialog] = useState(false)
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
   // 记录右键菜单
   const [recordMenu, setRecordMenu] = useState<{
@@ -596,41 +590,6 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     updateConnectionRecord(record.id, { name: nextName })
     const stop = stops.find(s => s.id === record.id)
     if (stop) addDatabase({ ...stop.db, name: nextName })
-  }
-
-  const handleAddLocal = async () => {
-    setShowAddConnection(false)
-    const picked = await window.electronAPI.file.openSqliteFile()
-    if (!picked.success || picked.paths.length === 0) return
-    setLocalDraftPath(picked.paths[0])
-    setShowLocalDialog(true)
-  }
-
-  const handlePickLocalFile = async () => {
-    const picked = await window.electronAPI.file.openSqliteFile()
-    if (picked.success && picked.paths.length > 0) setLocalDraftPath(picked.paths[0])
-  }
-
-  const handleSaveLocalRecord = (name: string) => {
-    const path = localDraftPath
-    if (!path) return
-    const existed = useAppStore.getState().connectionRecords.find(r => r.kind === 'local' && r.path === path)
-    setShowLocalDialog(false)
-    if (existed) {
-      flash('ok', `该文件已有连接「${existed.name}」`)
-      void openRecord(existed)
-      return
-    }
-    const record: ConnectionRecord = {
-      id: `local_${Date.now()}`,
-      kind: 'local',
-      name,
-      path,
-      createdAt: Date.now(),
-    }
-    addConnectionRecord(record)
-    flash('ok', `已添加连接「${name}」`)
-    void openRecord(record)
   }
 
   const handleRecordContextMenu = (event: React.MouseEvent, record: ConnectionRecord) => {
@@ -1669,30 +1628,16 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         items={[{ label: '复制为 INSERT', icon: <Copy size={14} />, onClick: () => copyRowAsSqlInsert(rowContextMenu.row) }]}
       />
 
-      <AddConnectionDialog
+      <NewConnectionDialog
         open={showAddConnection}
         onClose={() => setShowAddConnection(false)}
-        onPickSsh={() => {
+        onSaved={(record, existed) => {
           setShowAddConnection(false)
-          setShowSshForm(true)
-        }}
-        onPickLocal={handleAddLocal}
-      />
-
-      <LocalRecordDialog
-        open={showLocalDialog}
-        path={localDraftPath}
-        onClose={() => setShowLocalDialog(false)}
-        onPickFile={handlePickLocalFile}
-        onSave={handleSaveLocalRecord}
-      />
-
-      <ConnectionFormModal
-        open={showSshForm}
-        onClose={() => setShowSshForm(false)}
-        onSaved={(record) => {
-          setShowSshForm(false)
-          flash('ok', `已添加连接「${record.name}」`)
+          flash(
+            existed ? 'ok' : 'ok',
+            existed ? `已存在连接「${record.name}」，直接打开` : `已添加连接「${record.name}」`,
+          )
+          if (record.kind === 'local') void openRecord(record)
         }}
       />
 

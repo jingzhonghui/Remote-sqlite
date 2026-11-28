@@ -705,6 +705,125 @@ tr:hover {
   color: var(--danger);
 }
 
+/* ---------------------------- 通用空状态 ---------------------------- */
+
+.empty-state {
+  flex: 1;
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+}
+
+.empty-state--fill {
+  height: 100%;
+}
+
+.empty-state__icon {
+  color: var(--fg-dim);
+  opacity: 0.5;
+}
+
+.empty-state__title {
+  font-size: var(--fs-13);
+  color: var(--fg);
+}
+
+.empty-state__hint {
+  font-size: var(--fs-12);
+  color: var(--fg-dim);
+}
+
+.empty-state__action {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* ---------------------- 添加连接：选择连接方式 ---------------------- */
+
+.conn-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conn-pick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--fg);
+  text-align: left;
+  transition: border-color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+
+.conn-pick:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.conn-pick:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.conn-pick__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-3);
+  color: var(--fg-2);
+}
+
+.conn-pick__text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.conn-pick__title {
+  font-size: var(--fs-13);
+  color: var(--fg);
+}
+
+.conn-pick__desc {
+  font-size: var(--fs-11);
+  color: var(--fg-dim);
+  line-height: 1.5;
+}
+
+.conn-pick__chev {
+  flex: none;
+  color: var(--fg-dim);
+}
+
+/* 对象浏览器里的连接项 */
+.src--conn .dot {
+  margin-left: auto;
+}
+
+.src--conn:disabled {
+  opacity: 0.6;
+}
+
 @keyframes toastIn {
   from {
     opacity: 0;

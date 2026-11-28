@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Plus, Pencil, Trash2, Loader2, FolderOpen, X, Link2, Unlink,
-  Activity, Database, Server, ArrowRight, RefreshCw, AlertCircle,
+  Activity, Database, Server, ArrowRight, ArrowLeft, RefreshCw, AlertCircle,
   CheckCircle2, FolderClosed,
 } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
@@ -979,6 +979,10 @@ export default function ConnectionPage() {
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flex: 'none' }}>
+          <button type="button" className="btn" onClick={() => navigate('database')}>
+            <ArrowLeft size={ICON} strokeWidth={STROKE} />
+            返回数据页
+          </button>
           <button type="button" className="btn" onClick={handleOpenLocal} disabled={localBusy}>
             {localBusy ? <Loader2 size={ICON} className="spin" /> : <FolderOpen size={ICON} strokeWidth={STROKE} />}
             打开本地文件

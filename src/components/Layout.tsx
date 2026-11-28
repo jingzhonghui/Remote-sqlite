@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import {
-  Database, Link2, FileCode, Table2, Settings, Bot,
+  Database, FileCode, Table2, Settings, Bot,
   Sun, Moon,
 } from 'lucide-react'
 import SettingsPanel from './SettingsPanel'
@@ -16,7 +16,6 @@ interface LayoutProps {
 }
 
 const navItems = [
-  { key: 'connection', icon: Link2, label: '连接管理', short: '连接' },
   { key: 'database', icon: Database, label: '数据浏览', short: '数据' },
   { key: 'sql', icon: FileCode, label: 'SQL 编辑器', short: 'SQL' },
   { key: 'designer', icon: Table2, label: '可视化建表', short: '建表' },

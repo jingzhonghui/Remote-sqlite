@@ -86,6 +86,16 @@ pnpm run tauri:build:linux    # AppImage + deb + rpm
 - 暴露四个命名空间：`ssh` / `sqlite` / `file` / `ai`，与原 Electron preload 的 API 形状保持一致
 - 后端 command 名与前端调用名**不需要相同**，映射集中在 bridge 内
 
+### 连接入口（0.9.x 第二轮调整）
+
+- 主导航只有三个页面：**数据浏览 / SQL 编辑器 / 可视化建表**
+- 连接操作全部收在数据页左侧对象浏览器：
+  - 「连接」分组列出本地文件 + 已保存的服务器，点击在线项切换、离线项自动连接
+  - 组头 `+` 打开 `AddConnectionDialog`（先选 SSH / 本地文件），SSH 走 `ConnectionFormModal`（保存 / 保存并连接）
+  - 组头齿轮进入 `ConnectionPage`（编辑 / 删除 / 测试 / 详情），该页有「返回数据页」按钮
+- 复用逻辑在 `src/lib/connectSsh.ts`（连接 + 加入连接池 + 恢复上次打开的库）
+- 空状态统一用 `src/components/EmptyState.tsx` + `.empty-state` 样式，不要在各页重复写 `.ed-blank` / `.ds-empty` / `.db-empty-state`
+
 ## 架构要点
 
 ### IPC 通信
@@ -146,6 +156,9 @@ GitHub Actions (`.github/workflows/release.yml`)：
 5. **工具提示包装层不要写 `w-full`**：`Tooltip` 触发层若占满宽度，会把 flex 行内的标题挤压成竖排。
 6. **远端 sqlite3 3.45.1 的 `-json` 把 BLOB 输出为 `u0000uffffffff`**：非 `0x` 形式，与旧 Electron 版一致；需精确取值时改写 SQL 用 `quote(col)`。
 7. **统计内存不要按进程名**：`msedgewebview2.exe` 里有 Windows 系统自己的实例，必须按 `remote-sqlite.exe` 的进程树递归统计；清理时只 `taskkill /IM remote-sqlite.exe /T`。
+8. **`loadTableData` 不能用旧闭包里的 `tabs` 查表**：新建标签页是在 `setTabs` 之后用 `setTimeout` 加载数据，此时组件还没重新渲染，`tabs.find` 找不到新记录，数据会永远不加载。创建时把 tab 对象显式传给 `loadTableData(tabId, override, tab)`。
+9. **Monaco 的 15s 超时不能从应用启动计时**：SQL 页在后台以 `display:none` 挂载，若从启动就开始计时，用户晚点打开就会被误判为「加载失败」并永久降级成 textarea。`SqlEditorPage` 通过 `active` prop 只在页面可见后开始计时。
+10. **Monaco worker 必须本地打包**：`main.tsx` 里设置 `MonacoEnvironment.getWorker`（`?worker` 导入 `editor.worker`），否则回退主线程会告警并在长 SQL 时卡 UI。
 
 ## 文档参考
 

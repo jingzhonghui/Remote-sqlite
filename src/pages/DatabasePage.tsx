@@ -2,14 +2,19 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 import {
   Database, Table, Search, RefreshCw, Plus, Copy, Check,
   ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, FileSpreadsheet, Download, Loader2, AlertCircle,
-  WifiOff, Server, X, FolderOpen, Filter, FolderTree, Eye, Trash, PlusCircle, Code,
+  WifiOff, Server, X, FolderOpen, Filter, FolderTree, Eye, Trash, PlusCircle, Code, HardDrive, Link2, Settings2,
 } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import { Tooltip } from '../components/Tooltip'
 import FileBrowser from '../components/FileBrowser'
 import ContextMenu from '../components/ContextMenu'
+import EmptyState from '../components/EmptyState'
+import AddConnectionDialog from '../components/AddConnectionDialog'
+import ConnectionFormModal from '../components/ConnectionFormModal'
+import { connectSsh } from '../lib/connectSsh'
 import { basename } from '../utils/path'
-import type { DesignerTab } from '../types'
+import { LOCAL_CONNECTION_ID } from '../types'
+import type { DesignerTab, SSHConfig } from '../types'
 import '../styles/database.css'
 
 type SortDirection = 'asc' | 'desc' | null
@@ -81,11 +86,13 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   const {
     connectionPool,
     activeConnectionId,
+    savedConnections,
     databases,
     currentDatabase,
     selectedTable,
     setSelectedTable,
     setCurrentDatabase,
+    setActiveConnectionId,
     addDatabase,
     removeDatabase,
     addDesignerTab,
@@ -114,6 +121,12 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   const [loadingTables, setLoadingTables] = useState(false)
   const [dbPathError, setDbPathError] = useState('')
   const [showFileBrowser, setShowFileBrowser] = useState(false)
+
+  // 添加连接（选择方式 → SSH 表单 / 本地文件）
+  const [showAddConnection, setShowAddConnection] = useState(false)
+  const [showSshForm, setShowSshForm] = useState(false)
+  const [connectingId, setConnectingId] = useState<string | null>(null)
+  const [localBusy, setLocalBusy] = useState(false)
 
   // 筛选
   const [searchTerm, setSearchTerm] = useState('')
@@ -206,9 +219,9 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     }
   }
 
-  const loadTableData = async (tabId: string, override?: { page?: number; pageSize?: number }) => {
+  const loadTableData = async (tabId: string, override?: { page?: number; pageSize?: number }, explicitTab?: TableTab) => {
     if (!activeConnection) return
-    const snapshot = tabs.find(t => t.id === tabId)
+    const snapshot = explicitTab ?? tabs.find(t => t.id === tabId)
     if (!snapshot) return
     const db = stops.find(s => s.id === snapshot.stopId)?.db
     if (!db) return
@@ -334,31 +347,32 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   }
 
   const openTable = (stopId: string, tableName: string) => {
-    setTabs(prev => {
-      const existing = prev.find(t => t.stopId === stopId && t.tableName === tableName)
-      if (existing) {
-        setActiveTabId(existing.id)
-        return prev
-      }
-      const tab: TableTab = {
-        id: `${stopId}:${tableName}:${Date.now()}`,
-        stopId,
-        tableName,
-        data: null,
-        loading: true,
-        columnWidths: {},
-        sortColumn: null,
-        sortDirection: null,
-        globalSearch: '',
-        columnFilters: [],
-        page: 1,
-        pageSize: 200,
-        paged: false,
-      }
-      window.setTimeout(() => loadTableData(tab.id, { page: 1 }), 0)
-      setActiveTabId(tab.id)
-      return [...prev, tab]
-    })
+    // 已在标签页里：直接切换
+    const existing = tabs.find(t => t.stopId === stopId && t.tableName === tableName)
+    if (existing) {
+      setActiveTabId(existing.id)
+      return
+    }
+
+    const tab: TableTab = {
+      id: `${stopId}:${tableName}:${Date.now()}`,
+      stopId,
+      tableName,
+      data: null,
+      loading: true,
+      columnWidths: {},
+      sortColumn: null,
+      sortDirection: null,
+      globalSearch: '',
+      columnFilters: [],
+      page: 1,
+      pageSize: 200,
+      paged: false,
+    }
+    setTabs(prev => [...prev, tab])
+    setActiveTabId(tab.id)
+    // 显式传入刚创建的 tab：定时器回调里的 tabs 是旧闭包，查不到这条新记录
+    window.setTimeout(() => loadTableData(tab.id, { page: 1 }, tab), 0)
   }
 
   const closeOpenTable = (stopId: string, tableName: string) => {
@@ -421,10 +435,10 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     }
   }
 
-  const loadDatabaseWithPath = async (path: string) => {
+  const loadDatabaseWithPath = async (path: string): Promise<boolean> => {
     if (!activeConnection) {
       setDbPathError(isLocalMode ? '本地模式不可用' : 'SSH 连接已断开，请重新连接')
-      return
+      return false
     }
     setLoadingTables(true)
     setDbPathError('')
@@ -437,11 +451,13 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
           tables: result.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
           connectionId: activeConnection.id,
         })
-      } else {
-        setDbPathError(result.message || '无法访问该数据库')
+        return true
       }
+      setDbPathError(result.message || '无法访问该数据库')
+      return false
     } catch (error) {
       setDbPathError(error instanceof Error ? error.message : '加载数据库失败，请检查 SSH 连接')
+      return false
     } finally {
       setLoadingTables(false)
     }
@@ -456,8 +472,9 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       setDbPathError('请输入数据库路径')
       return
     }
-    await loadDatabaseWithPath(dbPath.trim())
-    if (!dbPathError) {
+    // 直接用返回值判断，避免读到上一次渲染的 dbPathError
+    const ok = await loadDatabaseWithPath(dbPath.trim())
+    if (ok) {
       setShowOpenDbModal(false)
       setDbPath('')
     }
@@ -467,6 +484,67 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     setDbPath('')
     setDbPathError('')
     setShowOpenDbModal(true)
+  }
+
+  // ------------------------------ 添加连接 ------------------------------
+
+  /** 打开本地 SQLite 文件并切换过去 */
+  const handleOpenLocalFiles = async () => {
+    const picked = await window.electronAPI.file.openSqliteFile()
+    if (!picked.success || picked.paths.length === 0) return
+
+    setLocalBusy(true)
+    let opened = 0
+    const failures: string[] = []
+    for (const path of picked.paths) {
+      const result = await window.electronAPI.sqlite.getTables(LOCAL_CONNECTION_ID, path)
+      if (!result.success) {
+        failures.push(`${basename(path)}：${result.message ?? '无法打开'}`)
+        continue
+      }
+      addDatabase({
+        path,
+        name: basename(path),
+        tables: result.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
+        connectionId: LOCAL_CONNECTION_ID,
+      })
+      setActiveConnectionId(LOCAL_CONNECTION_ID)
+      opened += 1
+    }
+    setLocalBusy(false)
+    setShowAddConnection(false)
+
+    if (failures.length > 0) flash('error', failures.join('；'))
+    else if (opened > 0) flash('ok', `已打开 ${opened} 个数据库`)
+  }
+
+  /** 点击已保存的服务器：在线则切换，离线则建立连接 */
+  const handleConnectSaved = async (conn: SSHConfig) => {
+    if (!conn.id) return
+    const live = connectionPool.connections.find(c => c.kind !== 'local' && c.configId === conn.id)
+    if (live) {
+      setActiveConnectionId(live.id)
+      return
+    }
+
+    setConnectingId(conn.id)
+    const outcome = await connectSsh(conn)
+    setConnectingId(null)
+    if (!outcome.success) {
+      flash('error', outcome.message)
+      return
+    }
+    flash('ok', outcome.message)
+    // 该连接还没有打开过数据库，直接进入「打开数据库」流程
+    if (!outcome.restored) openDbModal()
+  }
+
+  /** 新建 SSH 连接并连接成功后，若没有可恢复的库则让用户选库 */
+  const handleSshConnected = (_config: SSHConfig, _connectionId: string) => {
+    setShowSshForm(false)
+    setShowAddConnection(false)
+    const restoredDbs = useAppStore.getState().databases.filter(db => db.connectionId === _connectionId)
+    if (restoredDbs.length === 0) window.setTimeout(openDbModal, 0)
   }
 
   const handleBrowse = async () => {
@@ -838,25 +916,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
 
   // ------------------------------ 渲染 ------------------------------
 
-  if (!activeConnection) {
-    return (
-      <div className="db-empty-state db-empty-state--fill">
-        <WifiOff size={40} className="db-empty-state__icon" />
-        <p className="db-empty-state__title">未连接到任何服务器</p>
-        <p className="db-empty-state__hint">请先在「连接管理」页建立连接，或打开一个本地数据库</p>
-        {connectionPool.connections.length > 0 && (
-          <div className="db-empty-state__list">
-            {connectionPool.connections.map(conn => (
-              <button key={conn.id} onClick={() => useAppStore.getState().setActiveConnectionId(conn.id)} className="btn btn--sm">
-                <Server size={13} />
-                {conn.name}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    )
-  }
+  const localDatabaseCount = databases.filter(db => db.connectionId === LOCAL_CONNECTION_ID).length
 
   return (
     <div className="db-shell">
@@ -871,7 +931,83 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         </div>
 
         <div className="db-side__body">
+          {/* 连接列表：本地文件 + 已保存的服务器，点击即切换/连接 */}
+          <div className="src-group" data-testid="conn-group">
+            <div className="src-group__head">
+              <span className="src-group__label">连接</span>
+              <span className="src-group__count mono">{savedConnections.length + 1}</span>
+              <div style={{ flex: 1 }} />
+              <Tooltip content="管理连接（编辑 / 删除）">
+                <button
+                  className="icon-btn icon-btn--xs"
+                  onClick={() => useAppStore.getState().navigate('connection')}
+                  data-testid="manage-connections-btn"
+                >
+                  <Settings2 size={12} />
+                </button>
+              </Tooltip>
+              <Tooltip content="添加连接">
+                <button
+                  className="icon-btn icon-btn--xs"
+                  onClick={() => setShowAddConnection(true)}
+                  data-testid="add-connection-btn"
+                >
+                  <Plus size={12} />
+                </button>
+              </Tooltip>
+            </div>
+
+            <button
+              className="src src--conn"
+              data-selected={activeConnection?.kind === 'local'}
+              onClick={() => setActiveConnectionId(LOCAL_CONNECTION_ID)}
+              title="本地 SQLite 文件"
+            >
+              <HardDrive size={13} className="src__icon" />
+              <span className="src__name">本地文件</span>
+              {localDatabaseCount > 0 && (
+                <span className="src__badge src__badge--idle mono">{localDatabaseCount}</span>
+              )}
+            </button>
+
+            {savedConnections.map(conn => {
+              const live = connectionPool.connections.find(c => c.kind !== 'local' && c.configId === conn.id)
+              const selected = !!live && live.id === activeConnectionId
+              const busy = connectingId === conn.id
+              return (
+                <button
+                  key={conn.id}
+                  className="src src--conn"
+                  data-selected={selected}
+                  onClick={() => handleConnectSaved(conn)}
+                  disabled={busy}
+                  title={live ? `${conn.username}@${conn.host}:${conn.port}` : '点击连接'}
+                >
+                  <Server size={13} className="src__icon" />
+                  <span className="src__name">{conn.name}</span>
+                  {busy ? (
+                    <Loader2 size={12} className="spin" />
+                  ) : (
+                    <span className={`dot ${live ? 'dot--live' : ''}`} />
+                  )}
+                </button>
+              )
+            })}
+
+            {savedConnections.length === 0 && <div className="src-empty">还没有保存的服务器</div>}
+
+            <button className="src-add" onClick={() => setShowAddConnection(true)}>
+              <Link2 size={13} />
+              添加连接
+            </button>
+          </div>
+
+          {/* 当前连接下的数据库与表 */}
           <div className="src-group">
+            <div className="src-group__head">
+              <span className="src-group__label">数据库</span>
+              <span className="src-group__count mono">{stops.length}</span>
+            </div>
             {stops.map(stop => (
               <div key={stop.id} className="db-stop">
                 <button
@@ -938,10 +1074,12 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
             ))}
 
             {stops.length === 0 && (
-              <div className="db-tables__empty">尚未打开数据库，双击右侧或点下方按钮添加</div>
+              <div className="src-empty">
+                {activeConnection ? '还没有打开数据库' : '请先选择一个连接'}
+              </div>
             )}
 
-            <button className="src-add" onClick={openDbModal}>
+            <button className="src-add" onClick={openDbModal} disabled={!activeConnection}>
               <FolderOpen size={13} />
               添加数据库
             </button>
@@ -1316,15 +1454,21 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
             </div>
           </>
         ) : (
-          <div className="db-empty-state db-empty-state--fill">
-            <FolderOpen size={36} className="db-empty-state__icon" />
-            <p className="db-empty-state__title">还没有打开的数据库</p>
-            <p className="db-empty-state__hint">点击「添加数据库」连接到服务器文件或本机 SQLite 文件</p>
-            <button className="btn btn--sm btn--primary" onClick={openDbModal}>
-              <Plus size={13} />
-              添加数据库
-            </button>
-          </div>
+          <EmptyState
+            icon={activeConnection ? FolderOpen : WifiOff}
+            title={activeConnection ? '还没有打开的数据库' : '还没有连接'}
+            hint={
+              activeConnection
+                ? '在左侧「数据库」分组点击「添加数据库」，选择服务器文件或本机 SQLite 文件'
+                : '在左侧「连接」分组添加一个 SSH 服务器，或直接打开本地 SQLite 文件'
+            }
+            action={
+              <button className="btn btn--sm btn--primary" onClick={() => setShowAddConnection(true)}>
+                <Plus size={13} />
+                添加连接
+              </button>
+            }
+          />
         )}
 
         <div className="db-status">
@@ -1471,6 +1615,23 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         y={rowContextMenu.y}
         onClose={() => setRowContextMenu({ ...rowContextMenu, isOpen: false })}
         items={[{ label: '复制为 INSERT', icon: <Copy size={14} />, onClick: () => copyRowAsSqlInsert(rowContextMenu.row) }]}
+      />
+
+      <AddConnectionDialog
+        open={showAddConnection}
+        onClose={() => setShowAddConnection(false)}
+        localBusy={localBusy}
+        onPickSsh={() => {
+          setShowAddConnection(false)
+          setShowSshForm(true)
+        }}
+        onPickLocal={handleOpenLocalFiles}
+      />
+
+      <ConnectionFormModal
+        open={showSshForm}
+        onClose={() => setShowSshForm(false)}
+        onConnected={handleSshConnected}
       />
     </div>
   )

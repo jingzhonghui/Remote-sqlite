@@ -11,7 +11,7 @@ import { DEFAULT_AI_CONFIG } from './types/ai'
 type Tab = 'connection' | 'database' | 'sql' | 'designer'
 
 function App() {
-  const [currentTab, setCurrentTab] = useState<Tab>('connection')
+  const [currentTab, setCurrentTab] = useState<Tab>('database')
   const [popoutMode, setPopoutMode] = useState(false)
   const theme = useAppStore((state) => state.theme)
   const fontSize = useAppStore((state) => state.fontSize)
@@ -63,9 +63,7 @@ function App() {
   useEffect(() => {
     if (!navigateTarget) return
     setCurrentTab(navigateTarget.tab)
-    if (navigateTarget.tab === 'sql' || navigateTarget.tab === 'connection') {
-      consumeNavigate()
-    }
+    consumeNavigate()
   }, [navigateTarget, consumeNavigate])
 
   const handleTabChange = (tab: Tab) => {
@@ -92,7 +90,7 @@ function App() {
       </div>
       <div className="h-full w-full" style={{ display: currentTab === 'sql' ? 'block' : 'none' }}>
         <div data-page="sql" className="h-full">
-          <SqlEditorPage />
+          <SqlEditorPage active={currentTab === 'sql'} />
         </div>
       </div>
       <div className="h-full w-full" style={{ display: currentTab === 'designer' ? 'block' : 'none' }}>

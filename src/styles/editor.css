@@ -6,6 +6,8 @@
 .ed-shell {
   flex: 1;
   min-height: 0;
+  /* 父级 [data-page] 不是 flex 容器，没有这一行空状态会只有内容高度 */
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--bg);

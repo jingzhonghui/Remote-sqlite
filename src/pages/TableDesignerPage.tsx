@@ -6,6 +6,7 @@ import {
   Braces
 } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
+import EmptyState from '../components/EmptyState'
 import { basename } from '../utils/path'
 import type { ColumnDefinition, ForeignKeyDefinition, IndexDefinition } from '../types'
 import '../styles/designer.css'
@@ -587,21 +588,39 @@ export default function TableDesignerPage() {
 
   if (!activeConnection) {
     return (
-      <div className="ds-empty">
-        <Database className="w-16 h-16 ds-empty__icon" />
-        <p className="ds-empty__title">未连接到任何服务器</p>
-        <p className="ds-empty__hint">请先前往"连接管理"页面建立连接</p>
-      </div>
+      <EmptyState
+        icon={Database}
+        title="还没有连接"
+        hint="在「数据」页添加一个 SSH 服务器，或直接打开本地 SQLite 文件"
+        action={
+          <button
+            type="button"
+            className="btn btn--sm btn--primary"
+            onClick={() => useAppStore.getState().navigate('database')}
+          >
+            去数据页选择
+          </button>
+        }
+      />
     )
   }
 
   if (!currentDatabase) {
     return (
-      <div className="ds-empty">
-        <Database className="w-16 h-16 ds-empty__icon" />
-        <p className="ds-empty__title">请先打开一个数据库</p>
-        <p className="ds-empty__hint">请在数据选项卡中打开数据库</p>
-      </div>
+      <EmptyState
+        icon={Database}
+        title="请先打开一个数据库"
+        hint="在「数据」页的对象浏览器里打开一个数据库"
+        action={
+          <button
+            type="button"
+            className="btn btn--sm btn--primary"
+            onClick={() => useAppStore.getState().navigate('database')}
+          >
+            去数据页选择
+          </button>
+        }
+      />
     )
   }
 

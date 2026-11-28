@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import { Tooltip } from '../components/Tooltip'
+import EmptyState from '../components/EmptyState'
 import '../styles/sidebar.css'
 import '../styles/database.css'
 import '../styles/editor.css'
@@ -40,7 +41,7 @@ const SQLITE_FUNCTIONS = [
 const MIN_EDITOR_FONT_SIZE = 8
 const MAX_EDITOR_FONT_SIZE = 32
 
-export default function SqlEditorPage() {
+export default function SqlEditorPage({ active = true }: { active?: boolean }) {
   const { 
     sqlHistory, 
     savedQueries, 
@@ -133,15 +134,19 @@ export default function SqlEditorPage() {
   }, [activeConnection, currentDatabase, loadDatabaseSchema])
 
   // Monaco Editor 加载超时检测
+  // 注意：SQL 页在后台是 display:none 挂载的，若从应用启动就开始计时，
+  // 用户 15 秒后再打开这个页面会看到一个永远修不好的「加载失败」提示。
+  // 因此只在页面首次可见后开始计时。
   useEffect(() => {
+    if (!active || editorLoaded || editorLoadError) return
     const timer = setTimeout(() => {
-      if (!editorLoaded && !editorLoadError) {
+      if (!editorLoaded) {
         console.warn('Monaco Editor 加载超时，切换到降级模式')
         setEditorLoadError(true)
       }
     }, 15000) // 增加超时时间到 15 秒
     return () => clearTimeout(timer)
-  }, [editorLoaded, editorLoadError])
+  }, [active, editorLoaded, editorLoadError])
 
   // 设置 SQL 智能提示
   const setupSqlCompletion = useCallback((monacoInstance: typeof monaco) => {
@@ -584,15 +589,24 @@ export default function SqlEditorPage() {
   if (!activeConnection || !currentDatabase) {
     return (
       <div className="ed-shell">
-        <div className="ed-blank">
-          <Database size={40} className="ed-blank__icon" />
-          <p className="ed-blank__title">
-            {!activeConnection ? '未连接到任何服务器' : '请先打开一个数据库'}
-          </p>
-          <p className="ed-blank__hint">
-            {!activeConnection ? '请先前往「连接管理」页面建立连接' : '请在数据浏览页打开一个数据库'}
-          </p>
-        </div>
+        <EmptyState
+          icon={Database}
+          title={!activeConnection ? '还没有连接' : '请先打开一个数据库'}
+          hint={
+            !activeConnection
+              ? '在「数据」页添加一个 SSH 服务器，或直接打开本地 SQLite 文件'
+              : '在「数据」页的对象浏览器里打开一个数据库'
+          }
+          action={
+            <button
+              type="button"
+              className="btn btn--sm btn--primary"
+              onClick={() => useAppStore.getState().navigate('database')}
+            >
+              去数据页选择
+            </button>
+          }
+        />
       </div>
     )
   }

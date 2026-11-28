@@ -18,6 +18,8 @@ interface FileBrowserProps {
   isOpen: boolean
   connectionId: string
   initialPath?: string
+  /** 叠在其他弹窗之上时传入更高的层级，避免遮罩挡住鼠标 */
+  zIndex?: number
   onSelect: (path: string) => void
   onClose: () => void
 }
@@ -42,6 +44,7 @@ export default function FileBrowser({
   isOpen,
   connectionId,
   initialPath = '~',
+  zIndex,
   onSelect,
   onClose,
 }: FileBrowserProps) {
@@ -150,7 +153,7 @@ export default function FileBrowser({
   if (!isOpen) return null
 
   return (
-    <div className="modal" role="dialog" aria-modal="true">
+    <div className="modal" role="dialog" aria-modal="true" style={zIndex ? { zIndex } : undefined}>
       <div className="modal__backdrop" onClick={onClose} />
 
       <div className="modal__panel fb">

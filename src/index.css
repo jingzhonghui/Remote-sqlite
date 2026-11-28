@@ -385,6 +385,14 @@ select {
   background: transparent;
 }
 
+/* `.modal` 是 grid 容器，且面板与 `.modal__backdrop` 都是 position 定位元素：
+   二者 z-index 都是 auto 时按 DOM 顺序绘制，排在面板后面的遮罩会盖住整个面板。
+   显式抬升面板层级，保证点击/滚轮落在面板内容上（遮罩只负责兜底关闭）。 */
+.modal__panel {
+  position: relative;
+  z-index: 1;
+}
+
 .modal__title {
   flex: 1;
   font-size: var(--fs-14);

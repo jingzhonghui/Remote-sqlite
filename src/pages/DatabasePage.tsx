@@ -3,6 +3,7 @@ import {
   Table, Search, RefreshCw, Plus, Copy, Check,
   ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, FileSpreadsheet, Download, Loader2, AlertCircle,
   WifiOff, Server, X, FolderOpen, Filter, FolderTree, Eye, Trash, PlusCircle, Code, HardDrive, Power, Pencil,
+  Database,
 } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import { Tooltip } from '../components/Tooltip'
@@ -136,6 +137,13 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   }>({ isOpen: false, x: 0, y: 0, record: null })
   // 「选择数据库」弹窗对应的记录
   const [openDbRecordId, setOpenDbRecordId] = useState<string | null>(null)
+  // 选库弹窗打开时点「浏览」：文件浏览器是叠在它上面的第二层弹窗，必须比它更高，
+  // 否则 .modal 同 z-index 时按 DOM 顺序覆盖，文件浏览器的遮罩会吃掉所有鼠标事件。
+  const FILE_BROWSER_Z = 61
+  // 主区「选中数据库」面板内的内联路径输入（未选库的记录被选中时显示）
+  const [pendingPath, setPendingPath] = useState('')
+  // 主区选库面板自己的加载状态（不复用表格 loading，避免被其他表的加载状态带偏）
+  const [pendingOpening, setPendingOpening] = useState(false)
 
   // 筛选
   const [searchTerm, setSearchTerm] = useState('')
@@ -180,6 +188,20 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       : liveForRecord(openDbRecord)?.id ?? null
     : null
   const isLocalMode = openDbRecord?.kind === 'local'
+
+  /** 选中了「还没指定库文件」的 SSH 记录：主区改为显示选库面板 */
+  const pendingRecord = (() => {
+    if (!selectedRecordId) return null
+    const record = connectionRecords.find(r => r.id === selectedRecordId)
+    if (!record || record.kind !== 'ssh' || record.dbPath) return null
+    // 已经打开库、或正弹着选库窗口时不再显示内联面板
+    if (stops.some(s => s.id === record.id) || openDbRecordId === record.id) return null
+    return record
+  })()
+
+  useEffect(() => {
+    setPendingPath('')
+  }, [selectedRecordId])
 
   // ------------------------------ 已打开库 → 左栏树节点 ------------------------------
 
@@ -607,6 +629,40 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       return
     }
     setShowFileBrowser(true)
+  }
+
+  // ------------------------------ 主区「选中数据库」面板 ------------------------------
+
+  /** 在选库面板里连接并加载记录指定的库；成功后会写回记录的 dbPath */
+  const openPendingPath = async (record: ConnectionRecord) => {
+    if (pendingOpening) return
+    const path = pendingPath.trim()
+    if (!path) {
+      flash('error', '请选择数据库文件')
+      return
+    }
+    setPendingOpening(true)
+    try {
+      const connectionId = await ensureRecordConnection(record)
+      if (!connectionId) return
+      const ok = await loadRecordDatabase(record, connectionId, path)
+      if (ok) {
+        setSelectedRecordId(record.id)
+        setPendingPath('')
+        flash('ok', `已打开「${basename(path)}」`)
+      } else {
+        flash('error', '无法打开该数据库，请检查路径')
+      }
+    } finally {
+      setPendingOpening(false)
+    }
+  }
+
+  /** 浏览并选择库文件：连上服务器后走选库弹窗（弹窗内自带「浏览」） */
+  const browsePending = async (record: ConnectionRecord) => {
+    const connectionId = await ensureRecordConnection(record)
+    if (!connectionId) return
+    openDbModalFor(record)
   }
 
   const handleTableContextMenu = (e: React.MouseEvent, tableName: string) => {
@@ -1464,6 +1520,62 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
               )}
             </div>
           </>
+        ) : pendingRecord ? (
+          <div className="db-pick" data-testid="pick-db-panel">
+            <div className="db-pick__head">
+              <span className="db-pick__icon">
+                <Database size={16} />
+              </span>
+              <div className="db-pick__text">
+                <p className="db-pick__title">为「{pendingRecord.name}」选择数据库</p>
+                <p className="db-pick__sub mono">
+                  {pendingRecord.ssh?.username ?? ''}@{pendingRecord.ssh?.host ?? ''}:
+                  {pendingRecord.ssh?.port ?? 22}
+                </p>
+              </div>
+            </div>
+
+            <div className="db-pick__row">
+              <input
+                className="input mono"
+                autoFocus
+                value={pendingPath}
+                onChange={e => setPendingPath(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') void openPendingPath(pendingRecord)
+                }}
+                placeholder="~/data/app.db"
+                data-testid="pick-db-input"
+              />
+              <button
+                className="btn btn--sm"
+                onClick={() => void browsePending(pendingRecord)}
+                disabled={!!connectingRecordId}
+                data-testid="pick-db-browse"
+              >
+                {connectingRecordId === pendingRecord.id ? (
+                  <Loader2 size={13} className="spin" />
+                ) : (
+                  <FolderTree size={13} />
+                )}
+                浏览
+              </button>
+            </div>
+
+            <p className="db-pick__hint">填写服务器上的 .db / .sqlite / .sqlite3 路径，或点「浏览」在远端目录里选</p>
+
+            <div className="db-pick__actions">
+              <button
+                className="btn btn--sm btn--primary"
+                onClick={() => void openPendingPath(pendingRecord)}
+                disabled={pendingOpening || !!connectingRecordId}
+                data-testid="pick-db-open"
+              >
+                {(pendingOpening || connectingRecordId === pendingRecord.id) && <Loader2 size={13} className="spin" />}
+                打开数据库
+              </button>
+            </div>
+          </div>
         ) : (
           <EmptyState
             icon={connectionRecords.length === 0 ? WifiOff : FolderOpen}
@@ -1506,7 +1618,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       {notice && <div className={`toast ${notice.tone === 'error' ? 'toast--error' : 'toast--ok'}`}>{notice.text}</div>}
 
       {showOpenDbModal && (
-        <div className="modal" onClick={() => setShowOpenDbModal(false)}>
+        <div className="modal" style={{ zIndex: FILE_BROWSER_Z - 1 }} onClick={() => setShowOpenDbModal(false)}>
           <div className="modal__panel" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
             <div className="modal__head">
               <span className="modal__title">{openDbRecord ? `选择「${openDbRecord.name}」的数据库` : '打开数据库'}</span>
@@ -1592,6 +1704,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         <FileBrowser
           isOpen={showFileBrowser}
           connectionId={openDbConnectionId}
+          zIndex={FILE_BROWSER_Z}
           onClose={() => setShowFileBrowser(false)}
           onSelect={path => {
             setDbPath(path)

@@ -717,6 +717,90 @@
 
 /* ---------------- 空状态 ---------------- */
 
+/* 选中「没有库文件」的 SSH 连接时，主区显示的选库面板 */
+.db-pick {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 32px 24px;
+}
+
+.db-pick__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 560px;
+  width: 100%;
+}
+
+.db-pick__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--accent);
+}
+
+.db-pick__text {
+  min-width: 0;
+}
+
+.db-pick__title {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.db-pick__sub {
+  margin: 2px 0 0;
+  font-size: var(--fs-11);
+  color: var(--fg-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.db-pick__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 560px;
+}
+
+.db-pick__row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.db-pick__row .btn {
+  flex: none;
+}
+
+.db-pick__hint {
+  margin: 0;
+  max-width: 560px;
+  text-align: left;
+  width: 100%;
+  font-size: var(--fs-11);
+  color: var(--fg-dim);
+}
+
+.db-pick__actions {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+  max-width: 560px;
+}
+
 .db-empty-state {
   flex: 1;
   min-height: 160px;

@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import {
   Table, Search, RefreshCw, Plus, Copy, Check,
-  ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, FileSpreadsheet, Download, Loader2, AlertCircle,
+  ChevronLeft, ChevronRight, ChevronDown, ChevronsLeft, ChevronsRight, FileSpreadsheet, Download, Loader2, AlertCircle,
   WifiOff, Server, X, FolderOpen, Filter, FolderTree, Eye, Trash, PlusCircle, Code, HardDrive, Power, Pencil,
   Database,
 } from 'lucide-react'
@@ -32,8 +32,9 @@ interface DbStop {
   id: string
   db: DatabaseInfo
   isCurrent: boolean
-  showTables: boolean
-  selected: Set<string>
+  /** 左栏「表」「视图」分组是否展开 */
+  tablesOpen: boolean
+  viewsOpen: boolean
 }
 
 /** 一个已打开的表视图 */
@@ -91,7 +92,6 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     databases,
     currentDatabase,
     selectedTable,
-    setSelectedTable,
     setCurrentDatabase,
     setActiveConnectionId,
     updateConnectionRecord,
@@ -219,7 +219,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         const id = dbKey(db)
         const existing = next.find(s => s.id === id)
         if (existing) existing.db = { ...existing.db, ...db }
-        else next.push({ id, db, isCurrent: false, showTables: true, selected: new Set() })
+        else next.push({ id, db, isCurrent: false, tablesOpen: true, viewsOpen: true })
       }
       if (next.length > 0) {
         const wanted = currentDatabase ? next.find(s => s.id === dbKey(currentDatabase)) : undefined
@@ -374,6 +374,9 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   }
 
   const openTable = (stopId: string, tableName: string) => {
+    // 打开的是另一个库的表：先切库（切库会清空标签页），再新开一个标签
+    if (activeStop?.id !== stopId) switchStop(stopId)
+
     // 已在标签页里：直接切换
     const existing = tabs.find(t => t.stopId === stopId && t.tableName === tableName)
     if (existing) {
@@ -402,35 +405,50 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     window.setTimeout(() => loadTableData(tab.id, { page: 1 }, tab), 0)
   }
 
-  const closeOpenTable = (stopId: string, tableName: string) => {
+  /** 关闭一个标签；关闭当前标签时切到相邻标签 */
+  const closeTab = (tabId: string) => {
     setTabs(prev => {
-      const closed = prev.find(t => t.stopId === stopId && t.tableName === tableName)
-      if (closed && closed.id === activeTabId) setActiveTabId(null)
-      return prev.filter(t => t.id !== closed?.id)
+      const idx = prev.findIndex(t => t.id === tabId)
+      if (idx < 0) return prev
+      const next = prev.filter(t => t.id !== tabId)
+      if (activeTabId === tabId) {
+        const neighbor = next[idx] ?? next[idx - 1] ?? null
+        setActiveTabId(neighbor?.id ?? null)
+      }
+      return next
     })
+    // 关掉的是正在编辑的标签时，清掉行编辑状态
+    if (activeTabId === tabId) {
+      setNewRowData(null)
+      setEditingCell(null)
+    }
   }
 
-  const toggleTable = (stopId: string, tableName?: string) => {
+  /** 左栏分组折叠 */
+  const toggleGroup = (stopId: string, group: 'tables' | 'views') => {
     setStops(prev =>
       prev.map(s => {
         if (s.id !== stopId) return s
-        if (tableName === undefined) return { ...s, showTables: !s.showTables }
-        const selected = new Set(s.selected)
-        if (selected.has(tableName)) selected.delete(tableName)
-        else selected.add(tableName)
-        return { ...s, selected }
+        return group === 'tables' ? { ...s, tablesOpen: !s.tablesOpen } : { ...s, viewsOpen: !s.viewsOpen }
       }),
     )
   }
 
-  const selectStop = (stopId: string) => {
+  /** 切换当前库：清空该库此前打开的标签页 */
+  const switchStop = (stopId: string) => {
     const db = stops.find(s => s.id === stopId)?.db
     if (!db) return
+    setTabs([])
     setActiveTabId(null)
     setNewRowData(null)
     setEditingCell(null)
     setActiveConnectionId(db.connectionId)
     setCurrentDatabase({ ...db, tables: db.tables.map(t => ({ ...t, columns: [], indexes: [] })) })
+  }
+
+  const selectStop = (stopId: string) => {
+    if (activeStop?.id === stopId) return
+    switchStop(stopId)
   }
 
   /** 关闭记录已打开的库：清标签 → 移除数据库 → 断开 SSH / 关闭本地文件 */
@@ -466,6 +484,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
           addDatabase({
             ...stop.db,
             tables: result.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
+            views: result.views ?? [],
           })
         }
       } catch (err) {
@@ -499,11 +518,19 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         path,
         name: record.name || basename(path),
         tables: result.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
+        views: result.views ?? [],
         connectionId,
         recordId: record.id,
       })
       if (record.kind === 'ssh' && record.dbPath !== path) {
         updateConnectionRecord(record.id, { dbPath: path })
+      }
+      // 打开的是另一个库：按「切换数据库清空标签页」处理
+      if (activeStop?.id !== record.id) {
+        setTabs([])
+        setActiveTabId(null)
+        setNewRowData(null)
+        setEditingCell(null)
       }
       setActiveConnectionId(connectionId)
       setSelectedRecordId(record.id)
@@ -696,7 +723,8 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       )
       if (result.success) {
         flash('ok', `表 "${tableName}" 已删除`)
-        closeOpenTable(activeStop.id, tableName)
+        const closed = tabs.find(t => t.stopId === activeStop.id && t.tableName === tableName)
+        if (closed) closeTab(closed.id)
         await refreshDatabase()
       } else {
         flash('error', '删除表失败: ' + result.message)
@@ -1105,7 +1133,13 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
 
                   {stop && (
                     <div className="db-tables">
-                      <button className="db-tables__head" onContextMenu={handleTablesHeaderContextMenu}>
+                      <button
+                        className="db-tables__head"
+                        onClick={() => toggleGroup(stop.id, 'tables')}
+                        onContextMenu={handleTablesHeaderContextMenu}
+                        data-testid={`group-tables-${stop.id}`}
+                      >
+                        {stop.tablesOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                         <Table size={12} />
                         <span>表</span>
                         <span className="mono">{stop.db.tables.length}</span>
@@ -1119,28 +1153,67 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
                           />
                         </span>
                       </button>
-                      {stop.db.tables.length === 0 && <div className="db-tables__empty">没有表</div>}
-                      {stop.db.tables.map(table => {
-                        const active = tabs.some(
-                          t => t.stopId === stop.id && t.tableName === table.name && t.id === activeTabId,
-                        )
-                        return (
+                      {stop.tablesOpen && (
+                        <>
+                          {stop.db.tables.length === 0 && <div className="db-tables__empty">没有表</div>}
+                          {stop.db.tables.map(table => {
+                            const open = tabs.some(t => t.stopId === stop.id && t.tableName === table.name)
+                            return (
+                              <button
+                                key={table.name}
+                                className={`db-table ${open ? 'is-active' : ''}`}
+                                onClick={() => {
+                                  setSelectedRecordId(record.id)
+                                  openTable(stop.id, table.name)
+                                }}
+                                onContextMenu={e => handleTableContextMenu(e, table.name)}
+                                title={table.name}
+                                data-testid={`table-${table.name}`}
+                              >
+                                <FileSpreadsheet size={12} />
+                                <span className="db-table__name">{table.name}</span>
+                                {table.rowCount !== undefined && (
+                                  <span className="db-table__count mono">{table.rowCount}</span>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </>
+                      )}
+
+                      {stop.db.views && stop.db.views.length > 0 && (
+                        <>
                           <button
-                            key={table.name}
-                            className={`db-table ${active ? 'is-active' : ''}`}
-                            onDoubleClick={() => openTable(stop.id, table.name)}
-                            onClick={() => setSelectedTable(table.name)}
-                            onContextMenu={e => handleTableContextMenu(e, table.name)}
-                            title={table.name}
+                            className="db-tables__head"
+                            onClick={() => toggleGroup(stop.id, 'views')}
+                            data-testid={`group-views-${stop.id}`}
                           >
-                            <FileSpreadsheet size={12} />
-                            <span className="db-table__name">{table.name}</span>
-                            {table.rowCount !== undefined && (
-                              <span className="db-table__count mono">{table.rowCount}</span>
-                            )}
+                            {stop.viewsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                            <Eye size={12} />
+                            <span>视图</span>
+                            <span className="mono">{stop.db.views.length}</span>
                           </button>
-                        )
-                      })}
+                          {stop.viewsOpen &&
+                            stop.db.views.map(view => {
+                              const open = tabs.some(t => t.stopId === stop.id && t.tableName === view)
+                              return (
+                                <button
+                                  key={`view:${view}`}
+                                  className={`db-table ${open ? 'is-active' : ''}`}
+                                  onClick={() => {
+                                    setSelectedRecordId(record.id)
+                                    openTable(stop.id, view)
+                                  }}
+                                  title={view}
+                                  data-testid={`view-${view}`}
+                                >
+                                  <Eye size={12} />
+                                  <span className="db-table__name">{view}</span>
+                                </button>
+                              )
+                            })}
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1157,88 +1230,47 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       <main className="db-main">
         {activeStop ? (
           <>
-            <div className="db-stopbar">
-              <button
-                className={`chip chip--db ${activeStop.showTables ? 'is-on' : ''}`}
-                onClick={() => toggleTable(activeStop.id)}
-                title="选择表"
-              >
-                <Table size={12} />
-                {activeStop.db.name}
-              </button>
-              <div className="db-stopbar__sep" />
-              <div className="db-stopbar__tables">
-                {activeStop.db.tables.map(t => (
-                  <button
-                    key={t.name}
-                    className={`chip ${tabs.some(x => x.stopId === activeStop.id && x.tableName === t.name) ? 'is-on' : ''}`}
-                    onClick={() => {
-                      setSelectedTable(t.name)
-                      openTable(activeStop.id, t.name)
+            <div className="db-tabs" data-testid="table-tabs">
+              {tabs.length === 0 && <span className="db-tabs__hint">从左栏选择一张表或视图</span>}
+              {tabs.map(tab => (
+                <div
+                  key={tab.id}
+                  className={`db-tab ${tab.id === activeTabId ? 'is-active' : ''}`}
+                  onClick={() => setActiveTabId(tab.id)}
+                  onAuxClick={e => {
+                    if (e.button === 1) closeTab(tab.id)
+                  }}
+                  title={tab.tableName}
+                  data-testid={`tab-${tab.tableName}`}
+                >
+                  <FileSpreadsheet size={12} />
+                  <span className="db-tab__name">{tab.tableName}</span>
+                  <span
+                    className="db-tab__close"
+                    role="button"
+                    title="关闭"
+                    data-testid={`tab-close-${tab.tableName}`}
+                    onClick={e => {
+                      e.stopPropagation()
+                      closeTab(tab.id)
                     }}
-                    onDoubleClick={() => {
-                      setSelectedTable(t.name)
-                      openTable(activeStop.id, t.name)
-                    }}
-                    onContextMenu={e => handleTableContextMenu(e, t.name)}
-                    title={t.name}
                   >
-                    <FileSpreadsheet size={11} />
-                    <span className="chip__tname">{t.name}</span>
-                  </button>
-                ))}
-              </div>
+                    <X size={11} />
+                  </span>
+                </div>
+              ))}
             </div>
 
             <div className="db-cards">
-              {activeStop.showTables && (
-                <div className="db-card db-card--tables">
-                  <div className="db-card__head">
-                    <Table size={13} />
-                    <span>点选表或多选 · 加入数据</span>
-                    <div className="db-card__grow" />
-                    <button className="icon-btn" onClick={() => toggleTable(activeStop.id)}>
-                      <X size={13} />
-                    </button>
-                  </div>
-                  <div className="db-card__list">
-                    {activeStop.db.tables.map(t => {
-                      const checked = activeStop.selected.has(t.name)
-                      return (
-                        <button
-                          key={t.name}
-                          className={`db-pick ${checked ? 'is-on' : ''}`}
-                          onClick={() => toggleTable(activeStop.id, t.name)}
-                        >
-                          <span className="db-pick__check">{checked ? <Check size={11} /> : null}</span>
-                          <FileSpreadsheet size={13} />
-                          <span className="db-pick__name">{t.name}</span>
-                        </button>
-                      )
-                    })}
-                    {activeStop.db.tables.length === 0 && <div className="db-tables__empty">这个库里没有表</div>}
-                    <nav style={{ marginTop: 12 }}>
-                      <button
-                        className="btn btn--sm btn--primary"
-                        style={{ width: '100%', justifyContent: 'center' }}
-                        disabled={activeStop.selected.size === 0}
-                        onClick={() => {
-                          for (const name of activeStop.selected) openTable(activeStop.id, name)
-                          setStops(prev =>
-                            prev.map(s => (s.id === activeStop.id ? { ...s, showTables: false, selected: new Set() } : s)),
-                          )
-                        }}
-                      >
-                        <Download size={13} />
-                        加入当前数据（{activeStop.selected.size}）
-                      </button>
-                    </nav>
-                  </div>
+              {!activeTab && (
+                <div className="db-empty-state db-empty-state--fill">
+                  <Table size={26} className="db-empty-state__icon" />
+                  <p className="db-empty-state__hint">从左栏选择一张表或视图查看数据</p>
                 </div>
               )}
 
               {tabs
-                .filter(t => t.stopId === activeStop.id)
+                .filter(t => t.id === activeTabId)
                 .map(tab => {
                     const isActive = tab.id === activeTabId
                     return (
@@ -1281,7 +1313,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
                           >
                             <Eye size={13} />
                           </button>
-                          <button className="icon-btn" onClick={() => closeOpenTable(tab.stopId, tab.tableName)}>
+                          <button className="icon-btn" onClick={() => closeTab(tab.id)} title="关闭">
                             <X size={13} />
                           </button>
                         </div>

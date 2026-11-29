@@ -56,6 +56,8 @@ pub struct ExecuteResult {
 pub struct TablesResult {
     pub success: bool,
     pub tables: Vec<String>,
+    /// 视图名（`sqlite_master.type = 'view'`），用于左栏「视图」分组
+    pub views: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -570,23 +572,32 @@ impl DbService {
     }
 
     pub async fn get_tables(&self, connection_id: &str, db_path: &str) -> TablesResult {
-        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+        // 一次查出表与视图，按 sqlite_master.type 归类
+        let sql = "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name";
         let r = self.query(connection_id, db_path, sql).await;
         if !r.success {
             return TablesResult {
                 success: false,
                 tables: vec![],
+                views: vec![],
                 message: r.message,
             };
         }
-        let tables = r
-            .rows
-            .iter()
-            .filter_map(|row| row.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
-            .collect();
+        let mut tables = Vec::new();
+        let mut views = Vec::new();
+        for row in r.rows.iter() {
+            let Some(name) = row.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
+                continue;
+            };
+            match row.get("type").and_then(|v| v.as_str()) {
+                Some("view") => views.push(name),
+                _ => tables.push(name),
+            }
+        }
         TablesResult {
             success: true,
             tables,
+            views,
             message: None,
         }
     }

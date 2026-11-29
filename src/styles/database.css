@@ -211,68 +211,86 @@
   background: var(--bg);
 }
 
-/* 表胶囊条 */
-.db-stopbar {
+/* 标签页条 */
+.db-tabs {
   flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 44px;
-  padding: 0 12px;
+  height: 46px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
   overflow-x: auto;
 }
 
-.db-stopbar__sep {
-  width: 1px;
-  height: 18px;
-  flex: none;
-  background: var(--line);
-  margin: 0 4px;
+.db-tabs__hint {
+  font-size: var(--fs-12);
+  color: var(--fg-dim);
+  padding: 0 4px;
 }
 
-.db-stopbar__tables {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.chip {
+.db-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: none;
-  height: 26px;
   max-width: 220px;
-  padding: 0 9px;
-  border-radius: 999px;
+  height: 30px;
+  padding: 0 8px 0 10px;
   border: 1px solid var(--line);
+  border-radius: var(--r-md);
   background: var(--surface-2);
   color: var(--fg-muted);
   font-size: var(--fs-12);
+  cursor: pointer;
+  user-select: none;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, color 0.12s ease;
+}
+
+.db-tab:hover {
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+  color: var(--fg);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.24);
+}
+
+.db-tab.is-active {
+  background: var(--bg);
+  border-color: var(--accent-line);
+  color: var(--fg);
+  box-shadow: 0 3px 10px -2px rgba(0, 0, 0, 0.45), var(--inset-hi, 0 1px 0 rgba(255, 255, 255, 0.05) inset);
+}
+
+.db-tab svg {
+  flex: none;
+  color: var(--fg-dim);
+}
+
+.db-tab.is-active svg {
+  color: var(--accent);
+}
+
+.db-tab__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chip:hover {
-  border-color: var(--line-strong);
+.db-tab__close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--fg-dim);
+}
+
+.db-tab__close:hover {
+  background: var(--surface-3);
   color: var(--fg);
-}
-
-.chip.is-on {
-  background: var(--accent-soft);
-  border-color: var(--accent-line);
-  color: var(--fg);
-}
-
-.chip--db {
-  font-weight: 600;
-}
-
-.chip__tname {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* 卡片流 */
@@ -282,8 +300,8 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: 8px;
+  padding: 6px 8px 8px;
 }
 
 .db-card {
@@ -304,10 +322,6 @@
 
 .db-card--data.is-active {
   border-color: var(--accent-line);
-}
-
-.db-card--tables {
-  max-width: 420px;
 }
 
 .db-card--filters {
@@ -339,58 +353,6 @@
 .db-meta {
   font-size: var(--fs-11);
   color: var(--fg-dim);
-}
-
-.db-card__list {
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.db-pick {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
-  font-size: var(--fs-12);
-  color: var(--fg-muted);
-  text-align: left;
-}
-
-.db-pick:hover {
-  background: var(--surface-3);
-  color: var(--fg);
-}
-
-.db-pick.is-on {
-  background: var(--accent-soft);
-  color: var(--fg);
-}
-
-.db-pick__check {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  color: var(--accent);
-}
-
-.db-pick.is-on .db-pick__check {
-  border-color: var(--accent);
-}
-
-.db-pick__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .db-card__grid {

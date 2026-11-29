@@ -65,6 +65,8 @@ export interface DatabaseInfo {
   name: string
   size?: number
   tables: TableInfo[]
+  /** 视图名（SQLite `type='view'`），左栏「视图」分组使用 */
+  views?: string[]
   connectionId: string  // 关联的连接ID（本地固定为 'local'）
   /** 来源连接记录 id，左栏据此把已打开的库挂到对应记录下 */
   recordId?: string

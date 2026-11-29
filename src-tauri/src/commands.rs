@@ -153,7 +153,7 @@ pub async fn sqlite_get_tables(
     db_path: String,
 ) -> AppResult<Value> {
     let r = state.db.get_tables(&connection_id, &db_path).await;
-    Ok(serde_json::to_value(r).unwrap_or_else(|_| json!({ "success": false, "tables": [] })))
+    Ok(serde_json::to_value(r).unwrap_or_else(|_| json!({ "success": false, "tables": [], "views": [] })))
 }
 
 #[tauri::command]

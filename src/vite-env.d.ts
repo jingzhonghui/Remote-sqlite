@@ -40,7 +40,7 @@ interface Window {
         page?: number
         pageSize?: number
       }>
-      getTables: (connectionId: string, dbPath: string) => Promise<{ success: boolean; tables: string[]; message?: string }>
+      getTables: (connectionId: string, dbPath: string) => Promise<{ success: boolean; tables: string[]; views: string[]; message?: string }>
       getTableInfo: (connectionId: string, dbPath: string, tableName: string) => Promise<{ success: boolean; columns: any[]; message?: string }>
       getIndexes: (connectionId: string, dbPath: string, tableName: string) => Promise<{ success: boolean; indexes: any[]; message?: string }>
       closeLocal: (dbPath: string) => Promise<{ success: boolean }>

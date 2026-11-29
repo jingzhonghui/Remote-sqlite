@@ -26,12 +26,14 @@ jobs:
             name: Windows
             artifact_name: RemoteSQLite-win64
             args: '--bundles nsis'
-            artifact_pattern: 'nsis/*.exe'
+            # MSVC 专用：按 UTF-8 解析 C 源码，避免 GBK 代码页下的乱码告警
+            cflags: '/utf-8'
           - os: ubuntu-22.04
             name: Linux
             artifact_name: RemoteSQLite-linux-x64
             args: '--bundles appimage,deb,rpm'
-            artifact_pattern: '**/*.AppImage,**/*.deb,**/*.rpm'
+            # gcc 不认 /utf-8，必须留空覆盖 src-tauri/.cargo/config.toml 里的设置
+            cflags: ''
 
     steps:
       - name: Checkout code
@@ -90,8 +92,13 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 覆盖 src-tauri/.cargo/config.toml 的 [env]（不 force，已存在的变量优先）。
+          # Linux 必须为空，否则 gcc 会把 MSVC 专用的 /utf-8 当成输入文件而报错。
+          CFLAGS: ${{ matrix.cflags }}
+          CXXFLAGS: ${{ matrix.cflags }}
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          # 打 tag 时用 tag 名；手动触发时按解析出的版本号生成 tag
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', steps.ver.outputs.version) }}
           releaseName: RemoteSQLite ${{ steps.ver.outputs.version }}
           releaseDraft: false
           prerelease: false
@@ -101,5 +108,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: src-tauri/target/release/bundle/${{ matrix.artifact_pattern }}
+          # upload-artifact v4 的多路径必须换行分隔，这里直接整目录上传
+          path: src-tauri/target/release/bundle/**
           retention-days: 7

@@ -47,6 +47,23 @@
   padding: 8px 6px 12px;
 }
 
+/* 左栏与主区之间的拖拽条 */
+.db-splitter {
+  flex: none;
+  position: relative;
+  z-index: 3;
+  width: 5px;
+  margin: 0 -2px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.db-splitter:hover,
+.db-splitter:active {
+  background: var(--accent-line);
+}
+
 .conn-record .src {
   min-height: 30px;
   padding: 0 6px;
@@ -177,16 +194,6 @@
   color: var(--fg);
 }
 
-.db-table.is-active {
-  background: var(--accent-soft);
-  color: var(--fg);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
-}
-
-.db-table.is-active svg {
-  color: var(--accent);
-}
-
 .db-table__name {
   flex: 1;
   min-width: 0;
@@ -217,8 +224,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 46px;
-  padding: 0 10px;
+  height: 38px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
   overflow-x: auto;
@@ -236,8 +243,8 @@
   gap: 6px;
   flex: none;
   max-width: 220px;
-  height: 30px;
-  padding: 0 8px 0 10px;
+  height: 28px;
+  padding: 0 7px 0 9px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface-2);

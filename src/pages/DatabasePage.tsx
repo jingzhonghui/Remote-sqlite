@@ -104,6 +104,41 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
   const [tabs, setTabs] = useState<TableTab[]>([])
   const [activeTabId, setActiveTabId] = useState<string | null>(null)
 
+  // 左栏宽度：可鼠标拖动改变，双击拖拽条恢复默认
+  const DEFAULT_SIDE_WIDTH = 232
+  const [sideWidth, setSideWidth] = useState(DEFAULT_SIDE_WIDTH)
+  const sideDragRef = useRef<{ startX: number; startWidth: number } | null>(null)
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const drag = sideDragRef.current
+      if (!drag) return
+      const next = drag.startWidth + (e.clientX - drag.startX)
+      setSideWidth(Math.max(180, Math.min(520, next)))
+    }
+    const onUp = () => {
+      if (!sideDragRef.current) return
+      sideDragRef.current = null
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+    return () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+    }
+  }, [])
+
+  const startSideDrag = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    sideDragRef.current = { startX: e.clientX, startWidth: sideWidth }
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+  }, [sideWidth])
+
   // 行内编辑 / 表结构
   const [newRowData, setNewRowData] = useState<Record<string, any> | null>(null)
   const [editingCell, setEditingCell] = useState<{ rowKey: string; column: string } | null>(null)
@@ -1052,7 +1087,7 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
 
   return (
     <div className="db-shell">
-      <aside className="db-side">
+      <aside className="db-side" style={{ width: sideWidth }}>
         <div className="db-side__head">
           <span className="db-side__title">对象浏览器</span>
           <Tooltip content="刷新表结构">
@@ -1157,11 +1192,10 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
                         <>
                           {stop.db.tables.length === 0 && <div className="db-tables__empty">没有表</div>}
                           {stop.db.tables.map(table => {
-                            const open = tabs.some(t => t.stopId === stop.id && t.tableName === table.name)
                             return (
                               <button
                                 key={table.name}
-                                className={`db-table ${open ? 'is-active' : ''}`}
+                                className="db-table"
                                 onClick={() => {
                                   setSelectedRecordId(record.id)
                                   openTable(stop.id, table.name)
@@ -1195,11 +1229,10 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
                           </button>
                           {stop.viewsOpen &&
                             stop.db.views.map(view => {
-                              const open = tabs.some(t => t.stopId === stop.id && t.tableName === view)
                               return (
                                 <button
                                   key={`view:${view}`}
-                                  className={`db-table ${open ? 'is-active' : ''}`}
+                                  className="db-table"
                                   onClick={() => {
                                     setSelectedRecordId(record.id)
                                     openTable(stop.id, view)
@@ -1226,6 +1259,16 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
           </div>
         </div>
       </aside>
+
+      <div
+        className="db-splitter"
+        role="separator"
+        aria-orientation="vertical"
+        title="拖动调整宽度，双击恢复默认"
+        data-testid="db-splitter"
+        onMouseDown={startSideDrag}
+        onDoubleClick={() => setSideWidth(DEFAULT_SIDE_WIDTH)}
+      />
 
       <main className="db-main">
         {activeStop ? (

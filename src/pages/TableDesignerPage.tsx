@@ -1,17 +1,23 @@
 import { useState, useEffect } from 'react'
 import {
   Plus, Trash2, ArrowUp, ArrowDown, Key, Lock,
-  Hash, Type, ToggleLeft, Binary, Save, Copy,
-  X, Eye, Loader2, Database, Table2, FileSpreadsheet, AlertCircle
+  Hash, Type, ToggleLeft, Save, Copy,
+  X, Eye, Loader2, Database, Table2, FileSpreadsheet, AlertCircle,
+  Braces
 } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
+import EmptyState from '../components/EmptyState'
+import { basename } from '../utils/path'
 import type { ColumnDefinition, ForeignKeyDefinition, IndexDefinition } from '../types'
+import '../styles/designer.css'
 
 const DATA_TYPES = [
   'INTEGER', 'TEXT', 'REAL', 'BLOB', 'NUMERIC',
   'VARCHAR', 'CHAR', 'BOOLEAN', 'DATE', 'DATETIME',
   'DECIMAL', 'FLOAT', 'DOUBLE', 'SMALLINT', 'BIGINT'
 ]
+
+/* ============================ 结构查看（只读） ============================ */
 
 function TableStructureViewer({ tableName }: { tableName: string }) {
   const getActiveConnection = useAppStore(s => s.getActiveConnection)
@@ -47,90 +53,97 @@ function TableStructureViewer({ tableName }: { tableName: string }) {
 
   if (loading) {
     return (
-      <div className="h-full flex items-center justify-center text-text-muted">
-        <Loader2 className="w-5 h-5 animate-spin" />
+      <div className="ds-view__center">
+        <Loader2 className="w-4 h-4 spin" />加载表结构…
       </div>
     )
   }
   if (error) {
     return (
-      <div className="h-full flex items-center justify-center text-text-muted">
-        <AlertCircle className="w-4 h-4 mr-2" />{error}
+      <div className="ds-view__center">
+        <AlertCircle className="w-4 h-4" />{error}
       </div>
     )
   }
 
   return (
-    <div className="h-full overflow-auto p-4 space-y-4">
-      <div>
-        <h3 className="text-sm font-medium text-text-dim mb-3 flex items-center gap-2">
-          <Table2 className="w-4 h-4" />
-          列定义 ({columns.length})
-        </h3>
-        <div className="bg-panel border border-border rounded-lg overflow-hidden">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="bg-header-bg">
-                <th className="px-3 py-2 text-left">名称</th>
-                <th className="px-3 py-2 text-left">类型</th>
-                <th className="px-3 py-2 text-center">非空</th>
-                <th className="px-3 py-2 text-center">主键</th>
-                <th className="px-3 py-2 text-left">默认值</th>
-              </tr>
-            </thead>
-            <tbody>
-              {columns.map((col) => (
-                <tr key={col.cid} className="border-t border-border hover:bg-hover">
-                  <td className="px-3 py-2 font-medium">{col.name}</td>
-                  <td className="px-3 py-2 text-text-dim">{col.type}</td>
-                  <td className="px-3 py-2 text-center">
-                    {col.notnull ? <span className="text-success">✓</span> : <span className="text-text-muted">-</span>}
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    {col.pk ? <span className="text-accent font-bold">PK</span> : <span className="text-text-muted">-</span>}
-                  </td>
-                  <td className="px-3 py-2 text-text-muted">
-                    {col.dflt_value !== null ? col.dflt_value : <span className="italic">NULL</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <div className="ds-view">
+      <div className="ds-block">
+        <div className="ds-block__head">
+          <span className="ds-block__title">
+            <Table2 className="w-3.5 h-3.5" />
+            列定义
+            <span className="ds-block__count">{columns.length}</span>
+          </span>
+        </div>
+        <div className="ds-grid ds-grid--idx">
+          <div className="ds-grid__head">
+            <span>名称</span>
+            <span>类型</span>
+            <span className="ds-grid__c">主键 / 非空</span>
+            <span className="ds-grid__c">默认值</span>
+          </div>
+          {columns.map((col) => (
+            <div key={col.cid} className="ds-grid__row">
+              <span className="ds-view__name ds-view__mono" title={col.name}>{col.name}</span>
+              <span className="ds-view__name ds-view__mono">{col.type}</span>
+              <span className="ds-grid__c">
+                {col.pk
+                  ? <span className="tag tag--live">PK</span>
+                  : <span className="ds-view__dim">—</span>}
+                {col.notnull
+                  ? <span className="ds-view__ok ds-view__flag">NOT NULL</span>
+                  : null}
+              </span>
+              <span className="ds-view__mono ds-grid__c">
+                {col.dflt_value !== null && col.dflt_value !== undefined
+                  ? col.dflt_value
+                  : <span className="db-null">NULL</span>}
+              </span>
+            </div>
+          ))}
+          {columns.length === 0 && (
+            <div className="ds-grid__row ds-grid__row--empty">暂无列</div>
+          )}
         </div>
       </div>
+
       {indexes.length > 0 && (
-        <div>
-          <h3 className="text-sm font-medium text-text-dim mb-3 flex items-center gap-2">
-            <FileSpreadsheet className="w-4 h-4" />
-            索引 ({indexes.length})
-          </h3>
-          <div className="bg-panel border border-border rounded-lg overflow-hidden">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-header-bg">
-                  <th className="px-3 py-2 text-left">索引名</th>
-                  <th className="px-3 py-2 text-center">唯一</th>
-                  <th className="px-3 py-2 text-left">列</th>
-                </tr>
-              </thead>
-              <tbody>
-                {indexes.map((idx: any, i: number) => (
-                  <tr key={i} className="border-t border-border hover:bg-hover">
-                    <td className="px-3 py-2 font-medium">{idx.name}</td>
-                    <td className="px-3 py-2 text-center">
-                      {idx.unique ? <span className="text-success">✓</span> : <span className="text-text-muted">-</span>}
-                    </td>
-                    <td className="px-3 py-2 text-text-dim">{idx.columns?.join(', ') || '-'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <div className="ds-block">
+          <div className="ds-block__head">
+            <span className="ds-block__title">
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              索引
+              <span className="ds-block__count">{indexes.length}</span>
+            </span>
+          </div>
+          <div className="ds-grid ds-grid--idx">
+            <div className="ds-grid__head">
+              <span>索引名</span>
+              <span>列</span>
+              <span className="ds-grid__c">唯一</span>
+              <span />
+            </div>
+            {indexes.map((idx: any, i: number) => (
+              <div key={i} className="ds-grid__row">
+                <span className="ds-view__name ds-view__mono">{idx.name}</span>
+                <span className="ds-view__name ds-view__mono">{idx.columns?.join(', ') || '—'}</span>
+                <span className="ds-grid__c">
+                  {idx.unique
+                    ? <span className="ds-view__ok">唯一</span>
+                    : <span className="ds-view__dim">—</span>}
+                </span>
+                <span />
+              </div>
+            ))}
           </div>
         </div>
       )}
     </div>
   )
 }
+
+/* ============================== 建表编辑器 ============================== */
 
 function TableCreateEditor() {
   const getActiveConnection = useAppStore(s => s.getActiveConnection)
@@ -142,7 +155,8 @@ function TableCreateEditor() {
   ])
   const [foreignKeys] = useState<ForeignKeyDefinition[]>([])
   const [indexes, setIndexes] = useState<IndexDefinition[]>([])
-  const [activeSubTab, setActiveSubTab] = useState<'columns' | 'indexes' | 'ddl'>('columns')
+  const [ddlOpen, setDdlOpen] = useState(true)
+  const [copied, setCopied] = useState(false)
   const [executing, setExecuting] = useState(false)
 
   const addColumn = () => {
@@ -198,7 +212,7 @@ function TableCreateEditor() {
         try {
           const tablesResult = await window.electronAPI.sqlite.getTables(conn.id, currentDatabase.path)
           if (tablesResult.success) {
-            const dbName = currentDatabase.path.split('/').pop() || currentDatabase.path
+            const dbName = basename(currentDatabase.path)
             addDatabase({
               path: currentDatabase.path,
               name: dbName,
@@ -219,138 +233,330 @@ function TableCreateEditor() {
     }
   }
 
+  // 保存前的基础校验（仅用于提示，不阻断原有执行流程）
+  const validationErrors: string[] = (() => {
+    const errs: string[] = []
+    if (!tableName.trim()) errs.push('表名不能为空')
+    if (columns.length === 0) errs.push('至少需要一个列定义')
+    const names = columns.map(c => c.name.trim()).filter(Boolean)
+    if (names.length !== columns.length) errs.push('存在未命名的列')
+    const dup = names.find((n, i) => names.indexOf(n) !== i)
+    if (dup) errs.push(`列名重复：${dup}`)
+    return errs
+  })()
+
+  const ddl = generateDDL()
+
+  const copyDDL = async () => {
+    try {
+      await navigator.clipboard.writeText(ddl)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1200)
+    } catch {
+      /* 剪贴板不可用时静默失败，保持原行为 */
+    }
+  }
+
+  const dbLabel = currentDatabase ? basename(currentDatabase.path) : '未选择数据库'
+
   return (
-    <div className="h-full flex flex-col">
-      <div className="flex items-center gap-4 px-4 py-2 border-b border-border bg-toolbar-bg">
+    <div className="ds-root">
+      {/* 顶部工具条 */}
+      <div className="ds-bar">
         <input
           type="text"
           value={tableName}
           onChange={e => setTableName(e.target.value)}
           placeholder="输入表名"
-          className="w-48 text-sm"
+          aria-label="表名"
+          className="input ds-bar__name"
         />
-        <div className="flex items-center gap-2 ml-auto">
-          <button onClick={() => navigator.clipboard.writeText(generateDDL())} className="flex items-center gap-1.5 px-4 py-2 text-xs font-medium transition-all neu-btn">
-            <Copy className="w-3.5 h-3.5" />复制 SQL
+        <span className="tag ds-bar__db" title={currentDatabase?.path}>
+          <Database className="w-3 h-3" />
+          {dbLabel}
+        </span>
+        <span className="ds-bar__spacer" />
+        <div className="ds-bar__tools">
+          <button type="button" onClick={() => setDdlOpen(v => !v)} className={`icon-btn${ddlOpen ? ' is-on' : ''}`} title={ddlOpen ? '隐藏 DDL 预览' : '显示 DDL 预览'} aria-pressed={ddlOpen}>
+            <Braces className="w-3.5 h-3.5" />
           </button>
-          <button onClick={handleExecute} disabled={executing || !tableName.trim()} className="flex items-center gap-1.5 px-4 py-2 text-white text-xs font-medium transition-all neu-btn-primary disabled:opacity-50">
-            {executing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-            执行建表
+          <span className="ds-bar__sep" />
+          <button type="button" onClick={() => setTableName('')} className="btn btn--ghost btn--sm" disabled={executing}>
+            <X className="w-3.5 h-3.5" />
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={handleExecute}
+            disabled={executing || validationErrors.length > 0}
+            className="btn btn--primary btn--sm"
+          >
+            {executing ? <Loader2 className="w-3.5 h-3.5 spin" /> : <Save className="w-3.5 h-3.5" />}
+            保存
           </button>
         </div>
       </div>
 
-      <div className="flex border-b border-border bg-toolbar-bg">
-        {[
-          { key: 'columns' as const, label: '列定义', icon: Type },
-          { key: 'indexes' as const, label: '索引', icon: Hash },
-          { key: 'ddl' as const, label: 'DDL 预览', icon: Binary },
-        ].map(tab => (
-          <button
-            key={tab.key}
-            onClick={() => setActiveSubTab(tab.key)}
-            className={`flex items-center gap-1.5 px-4 py-2 text-xs ${activeSubTab === tab.key ? 'text-accent border-b-2 border-accent' : 'text-text-muted hover:text-text'}`}
-          >
-            <tab.icon className="w-3.5 h-3.5" />{tab.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="flex-1 overflow-auto p-4">
-        {activeSubTab === 'columns' && (
-          <div className="space-y-3">
-            <div className="flex justify-between items-center">
-              <span className="text-xs text-text-muted">共 {columns.length} 列</span>
-              <button onClick={addColumn} className="flex items-center gap-1.5 px-4 py-2 text-white text-xs font-medium transition-all neu-btn-primary">
-                <Plus className="w-3.5 h-3.5" />添加列
-              </button>
-            </div>
-            <div className="bg-panel border border-border rounded-lg overflow-hidden">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="bg-header-bg">
-                    <th className="w-8"></th>
-                    <th className="text-left">列名</th>
-                    <th className="text-left w-28">类型</th>
-                    <th className="text-center w-20">长度</th>
-                    <th className="text-center w-16" title="主键">主键</th>
-                    <th className="text-center w-16" title="自增">自增</th>
-                    <th className="text-center w-16" title="非空">非空</th>
-                    <th className="text-center w-16" title="唯一">唯一</th>
-                    <th className="text-left w-32">默认值</th>
-                    <th className="text-center w-20">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {columns.map((col, idx) => (
-                    <tr key={col.id} className="border-t border-border">
-                      <td className="text-center">
-                        <div className="flex flex-col items-center gap-0.5">
-                          <button onClick={() => moveColumn(col.id, 'up')} disabled={idx === 0} className="p-0.5 hover:bg-hover rounded disabled:opacity-30" title="上移"><ArrowUp className="w-3 h-3" /></button>
-                          <button onClick={() => moveColumn(col.id, 'down')} disabled={idx === columns.length - 1} className="p-0.5 hover:bg-hover rounded disabled:opacity-30" title="下移"><ArrowDown className="w-3 h-3" /></button>
-                        </div>
-                      </td>
-                      <td><input type="text" value={col.name} onChange={e => updateColumn(col.id, { name: e.target.value })} className="w-full bg-transparent border-0 p-0 focus:ring-0" placeholder="列名" /></td>
-                      <td>
-                        <select value={col.type} onChange={e => updateColumn(col.id, { type: e.target.value })} className="w-full bg-transparent border-0 p-0 text-xs">
-                          {DATA_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                        </select>
-                      </td>
-                      <td><input type="number" value={col.length || ''} onChange={e => updateColumn(col.id, { length: parseInt(e.target.value) || undefined })} className="w-full bg-transparent border-0 p-0 text-center" placeholder="-" /></td>
-                      <td className="text-center"><button onClick={() => updateColumn(col.id, { isPrimaryKey: !col.isPrimaryKey })} className={`p-1 rounded ${col.isPrimaryKey ? 'text-accent' : 'text-text-muted'}`} title="主键"><Key className="w-3.5 h-3.5" /></button></td>
-                      <td className="text-center"><button onClick={() => updateColumn(col.id, { isAutoIncrement: !col.isAutoIncrement })} className={`p-1 rounded ${col.isAutoIncrement ? 'text-accent2' : 'text-text-muted'}`} disabled={!col.isPrimaryKey} title="自增"><Hash className="w-3.5 h-3.5" /></button></td>
-                      <td className="text-center"><button onClick={() => updateColumn(col.id, { nullable: !col.nullable })} className={`p-1 rounded ${!col.nullable ? 'text-warning' : 'text-text-muted'}`} title="非空"><Lock className="w-3.5 h-3.5" /></button></td>
-                      <td className="text-center"><button onClick={() => updateColumn(col.id, { isUnique: !col.isUnique })} className={`p-1 rounded ${col.isUnique ? 'text-success' : 'text-text-muted'}`} title="唯一"><ToggleLeft className="w-3.5 h-3.5" /></button></td>
-                      <td><input type="text" value={col.defaultValue || ''} onChange={e => updateColumn(col.id, { defaultValue: e.target.value })} className="w-full bg-transparent border-0 p-0" placeholder="NULL" /></td>
-                      <td className="text-center"><button onClick={() => removeColumn(col.id)} className="p-1.5 hover:bg-hover rounded text-error" title="删除"><Trash2 className="w-3.5 h-3.5" /></button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+      {/* 校验提示 */}
+      {validationErrors.length > 0 && (
+        <div className="ds-alert ds-alert--error" role="alert">
+          <AlertCircle className="w-3.5 h-3.5" />
+          <div className="ds-alert__list">
+            {validationErrors.map(msg => <span key={msg}>{msg}</span>)}
           </div>
-        )}
-        {activeSubTab === 'indexes' && (
-          <div className="space-y-3">
-            <div className="flex justify-between items-center">
-              <span className="text-xs text-text-muted">索引定义</span>
-              <button onClick={() => setIndexes([...indexes, { id: `idx_${Date.now()}`, name: '', columns: [], unique: false }])} className="flex items-center gap-1.5 px-4 py-2 text-white text-xs font-medium transition-all neu-btn-primary">
-                <Plus className="w-3.5 h-3.5" />添加索引
-              </button>
+        </div>
+      )}
+
+      {/* 主体分栏 */}
+      <div className="ds-split">
+        <div className="ds-main">
+          {/* 列 */}
+          <section className="ds-block">
+            <div className="ds-block__head">
+              <span className="ds-block__title">
+                <Type className="w-3.5 h-3.5" />
+                列
+                <span className="ds-block__count">{columns.length}</span>
+              </span>
+              <span className="ds-block__grow" />
+              <span className="ds-block__hint">列名与类型以等宽字体显示</span>
             </div>
-            <div className="space-y-2">
-              {indexes.map(idx => (
-                <div key={idx.id} className="bg-panel border border-border rounded-lg p-3">
-                  <div className="flex items-center gap-3">
-                    <input type="text" value={idx.name} onChange={e => setIndexes(indexes.map(i => i.id === idx.id ? { ...i, name: e.target.value } : i))} placeholder="索引名" className="w-48" />
-                    <label className="flex items-center gap-1.5 text-xs">
-                      <input type="checkbox" checked={idx.unique} onChange={e => setIndexes(indexes.map(i => i.id === idx.id ? { ...i, unique: e.target.checked } : i))} />唯一
-                    </label>
-                    <button onClick={() => setIndexes(indexes.filter(i => i.id !== idx.id))} className="ml-auto p-1.5 hover:bg-hover rounded text-error"><Trash2 className="w-3.5 h-3.5" /></button>
-                  </div>
+
+            <div className="ds-grid">
+              <div className="ds-grid__head">
+                <span>列名</span>
+                <span>类型</span>
+                <span>默认值</span>
+                <span className="ds-grid__c" title="主键">主键</span>
+                <span className="ds-grid__c" title="自增">自增</span>
+                <span className="ds-grid__c" title="非空">非空</span>
+                <span className="ds-grid__c" title="唯一">唯一</span>
+                <span className="ds-grid__c">删除</span>
+                <span className="ds-grid__c">排序</span>
+              </div>
+
+              {columns.map((col, idx) => (
+                <div key={col.id} className="ds-grid__row">
+                  <input
+                    type="text"
+                    value={col.name}
+                    onChange={e => updateColumn(col.id, { name: e.target.value })}
+                    className="ds-cell ds-cell--mono"
+                    placeholder="列名"
+                    aria-label="列名"
+                  />
+                  <select
+                    value={col.type}
+                    onChange={e => updateColumn(col.id, { type: e.target.value })}
+                    className="ds-cell select"
+                    aria-label="类型"
+                  >
+                    {DATA_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <input
+                    type="text"
+                    value={col.defaultValue || ''}
+                    onChange={e => updateColumn(col.id, { defaultValue: e.target.value })}
+                    className="ds-cell ds-cell--mono"
+                    placeholder="NULL"
+                    aria-label="默认值"
+                  />
+                  <span className="ds-grid__c">
+                    <button
+                      type="button"
+                      onClick={() => updateColumn(col.id, { isPrimaryKey: !col.isPrimaryKey })}
+                      className={`ds-toggle${col.isPrimaryKey ? ' is-on' : ''}`}
+                      title="主键"
+                      aria-pressed={col.isPrimaryKey}
+                    >
+                      <Key className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                  <span className="ds-grid__c">
+                    <button
+                      type="button"
+                      onClick={() => updateColumn(col.id, { isAutoIncrement: !col.isAutoIncrement })}
+                      className={`ds-toggle${col.isAutoIncrement ? ' is-on' : ''}`}
+                      disabled={!col.isPrimaryKey}
+                      title="自增"
+                      aria-pressed={col.isAutoIncrement}
+                    >
+                      <Hash className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                  <span className="ds-grid__c">
+                    <button
+                      type="button"
+                      onClick={() => updateColumn(col.id, { nullable: !col.nullable })}
+                      className={`ds-toggle${!col.nullable ? ' is-on' : ''}`}
+                      title="非空"
+                      aria-pressed={!col.nullable}
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                  <span className="ds-grid__c">
+                    <button
+                      type="button"
+                      onClick={() => updateColumn(col.id, { isUnique: !col.isUnique })}
+                      className={`ds-toggle${col.isUnique ? ' is-on' : ''}`}
+                      title="唯一"
+                      aria-pressed={col.isUnique}
+                    >
+                      <ToggleLeft className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                  <span className="ds-grid__c">
+                    <button
+                      type="button"
+                      onClick={() => removeColumn(col.id)}
+                      className="icon-btn icon-btn--danger"
+                      title="删除列"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                  <span className="ds-grid__c">
+                    <span className="ds-sort">
+                      <button
+                        type="button"
+                        onClick={() => moveColumn(col.id, 'up')}
+                        disabled={idx === 0}
+                        className="ds-sort__btn"
+                        title="上移"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveColumn(col.id, 'down')}
+                        disabled={idx === columns.length - 1}
+                        className="ds-sort__btn"
+                        title="下移"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                      </button>
+                    </span>
+                  </span>
                 </div>
               ))}
-              {indexes.length === 0 && <p className="text-xs text-text-muted text-center py-8">暂无索引定义</p>}
+
+              {columns.length === 0 && (
+                <div className="ds-grid__row ds-grid__row--empty">还没有列，先添加一列</div>
+              )}
+
+              <div className="ds-grid__foot">
+                <button type="button" onClick={addColumn} className="ds-add">
+                  <Plus className="w-3.5 h-3.5" />
+                  添加列
+                </button>
+              </div>
             </div>
-          </div>
-        )}
-        {activeSubTab === 'ddl' && (
-          <div className="space-y-3">
-            <div className="flex justify-between items-center">
-              <span className="text-xs text-text-muted">生成的 DDL 语句</span>
-              <button onClick={() => navigator.clipboard.writeText(generateDDL())} className="flex items-center gap-1.5 px-4 py-2 text-xs font-medium transition-all neu-btn">
-                <Copy className="w-3.5 h-3.5" />复制
+          </section>
+
+          {/* 索引 */}
+          <section className="ds-block">
+            <div className="ds-block__head">
+              <span className="ds-block__title">
+                <Hash className="w-3.5 h-3.5" />
+                索引
+                <span className="ds-block__count">{indexes.length}</span>
+              </span>
+            </div>
+
+            <div className="ds-grid ds-grid--idx">
+              <div className="ds-grid__head">
+                <span>索引名</span>
+                <span>列（逗号分隔）</span>
+                <span className="ds-grid__c">唯一</span>
+                <span className="ds-grid__c">操作</span>
+              </div>
+
+              {indexes.map(idx => (
+                <div key={idx.id} className="ds-grid__row">
+                  <input
+                    type="text"
+                    value={idx.name}
+                    onChange={e => setIndexes(indexes.map(i => i.id === idx.id ? { ...i, name: e.target.value } : i))}
+                    placeholder="索引名"
+                    aria-label="索引名"
+                    className="ds-cell ds-cell--mono"
+                  />
+                  <span className="ds-cell ds-cell--mono ds-view__dim ds-cell--readonly">
+                    {idx.columns.length ? idx.columns.join(', ') : '—'}
+                  </span>
+                  <span className="ds-grid__c">
+                    <button
+                      type="button"
+                      onClick={() => setIndexes(indexes.map(i => i.id === idx.id ? { ...i, unique: !i.unique } : i))}
+                      className={`ds-toggle${idx.unique ? ' is-on' : ''}`}
+                      title="唯一索引"
+                      aria-pressed={idx.unique}
+                    >
+                      <ToggleLeft className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                  <span className="ds-grid__c">
+                    <button
+                      type="button"
+                      onClick={() => setIndexes(indexes.filter(i => i.id !== idx.id))}
+                      className="icon-btn icon-btn--danger"
+                      title="删除索引"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                </div>
+              ))}
+
+              {indexes.length === 0 && (
+                <div className="ds-grid__row ds-grid__row--empty">暂无索引定义</div>
+              )}
+
+              <div className="ds-grid__foot">
+                <button
+                  type="button"
+                  onClick={() => setIndexes([...indexes, { id: `idx_${Date.now()}`, name: '', columns: [], unique: false }])}
+                  className="ds-add"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  添加索引
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* DDL 常驻面板 */}
+        {ddlOpen && (
+          <aside className="ds-ddl" aria-label="DDL 预览">
+            <div className="ds-ddl__head">
+              <span className="ds-ddl__title">
+                <Braces className="w-3.5 h-3.5" />
+                DDL 预览
+              </span>
+              <span className="ds-ddl__grow" />
+              <button
+                type="button"
+                onClick={copyDDL}
+                className="icon-btn icon-btn--sm"
+                title="复制 DDL"
+              >
+                <Copy className="w-3.5 h-3.5" />
               </button>
+              {copied && <span className="ds-ddl__copied">已复制</span>}
             </div>
-            <pre className="bg-panel border border-border rounded-lg p-4 font-mono text-xs text-text-dim overflow-auto">
-              {generateDDL() || '-- 请输入表名并添加列定义'}
+            <pre className={`ds-ddl__code${ddl ? '' : ' ds-ddl__code--empty'}`}>
+              {ddl || '-- 请输入表名并添加列定义'}
             </pre>
-          </div>
+          </aside>
         )}
       </div>
     </div>
   )
 }
+
+/* ================================ 页面 ================================ */
 
 export default function TableDesignerPage() {
   const {
@@ -382,48 +588,71 @@ export default function TableDesignerPage() {
 
   if (!activeConnection) {
     return (
-      <div className="h-full flex flex-col items-center justify-center text-text-muted">
-        <Database className="w-16 h-16 mb-4 opacity-30" />
-        <p className="text-sm">未连接到任何服务器</p>
-        <p className="text-xs mt-2">请先前往"连接管理"页面建立连接</p>
-      </div>
+      <EmptyState
+        icon={Database}
+        title="还没有连接"
+        hint="在「数据」页添加一个 SSH 服务器，或直接打开本地 SQLite 文件"
+        action={
+          <button
+            type="button"
+            className="btn btn--sm btn--primary"
+            onClick={() => useAppStore.getState().navigate('database')}
+          >
+            去数据页选择
+          </button>
+        }
+      />
     )
   }
 
   if (!currentDatabase) {
     return (
-      <div className="h-full flex flex-col items-center justify-center text-text-muted">
-        <Database className="w-16 h-16 mb-4 opacity-30" />
-        <p className="text-sm">请先打开一个数据库</p>
-        <p className="text-xs mt-2">请在数据选项卡中打开数据库</p>
-      </div>
+      <EmptyState
+        icon={Database}
+        title="请先打开一个数据库"
+        hint="在「数据」页的对象浏览器里打开一个数据库"
+        action={
+          <button
+            type="button"
+            className="btn btn--sm btn--primary"
+            onClick={() => useAppStore.getState().navigate('database')}
+          >
+            去数据页选择
+          </button>
+        }
+      />
     )
   }
 
   return (
-    <div className="h-full flex flex-col">
+    <div className="ds-root">
       {/* Tab bar */}
-      <div className="h-10 bg-toolbar-bg border-b border-border rounded-t-xl flex items-center overflow-x-auto">
-        {designerTabs.map(tab => (
-          <div
-            key={tab.id}
-            onClick={() => setActiveDesignerTabId(tab.id)}
-            className={`flex items-center gap-2 px-4 h-full cursor-pointer border-r border-border text-xs whitespace-nowrap ${
-              activeDesignerTabId === tab.id
-                ? 'bg-panel text-accent border-b-2 border-b-accent'
-                : 'text-text-muted hover:bg-hover hover:text-text'
-            }`}
-          >
-            {tab.mode === 'view' ? <Eye className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-            <span>{tab.title}</span>
-            <button onClick={e => handleCloseTab(tab.id, e)} className="p-0.5 hover:bg-hover rounded">
-              <X className="w-3 h-3" />
-            </button>
-          </div>
-        ))}
+      <div className="ds-tabs">
+        {designerTabs.map(tab => {
+          const isActive = activeDesignerTabId === tab.id
+          return (
+            <div
+              key={tab.id}
+              onClick={() => setActiveDesignerTabId(tab.id)}
+              className={`ds-tab${isActive ? ' is-active' : ''}`}
+            >
+              {tab.mode === 'view' ? <Eye className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+              <span>{tab.title}</span>
+              <button
+                type="button"
+                onClick={e => handleCloseTab(tab.id, e)}
+                className="icon-btn icon-btn--xs"
+                title="关闭"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )
+        })}
         <button
+          type="button"
           onClick={handleNewTable}
-          className="flex items-center gap-1 px-3 h-full text-text-muted hover:text-accent text-xs"
+          className="icon-btn icon-btn--sm ds-tabs__add"
           title="新建表"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -431,7 +660,7 @@ export default function TableDesignerPage() {
       </div>
 
       {/* Tab content */}
-      <div className="flex-1 min-h-0">
+      <div className="ds-content">
         {activeTab ? (
           activeTab.mode === 'view' && activeTab.tableName ? (
             <TableStructureViewer key={activeTab.id} tableName={activeTab.tableName} />
@@ -439,15 +668,12 @@ export default function TableDesignerPage() {
             <TableCreateEditor key={activeTab.id} />
           )
         ) : (
-          <div className="h-full flex flex-col items-center justify-center text-text-muted">
-            <Table2 className="w-16 h-16 mb-4 opacity-30" />
-            <p className="text-sm">可视化表设计器</p>
-            <p className="text-xs mt-2">点击右侧 "+" 新建表，或在数据页右键表名查看结构</p>
-            <button
-              onClick={handleNewTable}
-              className="mt-4 flex items-center gap-2 px-4 py-2 text-white text-xs font-medium transition-all neu-btn-primary"
-            >
-              <Plus className="w-4 h-4" />新建表
+          <div className="ds-empty">
+            <Table2 className="w-16 h-16 ds-empty__icon" />
+            <p className="ds-empty__title">可视化表设计器</p>
+            <p className="ds-empty__hint">点击「+」新建表，或在数据页右键表名查看结构</p>
+            <button type="button" onClick={handleNewTable} className="btn btn--primary btn--sm">
+              <Plus className="w-3.5 h-3.5" />新建表
             </button>
           </div>
         )}

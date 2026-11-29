@@ -1,0 +1,16 @@
+# MSVC 环境强制 UTF-8 源码解析
+#
+# 中文 Windows（代码页 936）下，ring 等 crate 的 UTF-8 源文件会被 cl.exe 按 GBK 解释，
+# 触发 C4819（/Wall 下视为错误）。这里用 MSVC 官方的 `/utf-8` 开关修正。
+#
+# 注意：写 `/utf-8`（正斜杠）而不是 `-utf-8`。cc crate 不做转换，
+# 短横线写法会被 cl.exe 当作非法选项并导致 D8050 等难以定位的报错。
+[env]
+CFLAGS = "/utf-8"
+CXXFLAGS = "/utf-8"
+# dev 模式使用独立的 WebView2 数据目录。
+# 否则 `cargo run` 出来的 debug 版会和已安装的正式版争用
+# %LOCALAPPDATA%\com.jzh.remotesqlite\EBWebView，创建 webview 时报
+#   WebView2 error: WindowsError(0x800700AA)「请求的资源在使用中」
+# 走 cargo 运行才生效，不写入打包产物（正式版仍用默认目录）。
+WEBVIEW2_USER_DATA_FOLDER = { value = "target/dev-webview", relative = true }

@@ -14,13 +14,17 @@
   --font-ui: 'IBM Plex Sans', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace;
 
-  --fs-11: 11px;
-  --fs-12: 12px;
-  --fs-13: 13px;
-  --fs-14: 14px;
-  --fs-16: 16px;
-  --fs-20: 20px;
-  --fs-26: 26px;
+  /* 界面字号缩放比例：默认 14px 基准 → 1。App 会按用户设置覆盖此变量。 */
+  --fs-scale: 1;
+
+  --fs-10: calc(10px * var(--fs-scale));
+  --fs-11: calc(11px * var(--fs-scale));
+  --fs-12: calc(12px * var(--fs-scale));
+  --fs-13: calc(13px * var(--fs-scale));
+  --fs-14: calc(14px * var(--fs-scale));
+  --fs-16: calc(16px * var(--fs-scale));
+  --fs-20: calc(20px * var(--fs-scale));
+  --fs-26: calc(26px * var(--fs-scale));
 
   --r-xs: 4px;
   --r-sm: 6px;

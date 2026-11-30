@@ -161,6 +161,8 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
 
   // 添加连接（单个弹窗：左选类型，右填信息）
   const [showAddConnection, setShowAddConnection] = useState(false)
+  // 编辑中的记录；非 null 时打开编辑弹窗
+  const [editingRecord, setEditingRecord] = useState<ConnectionRecord | null>(null)
   const [connectingRecordId, setConnectingRecordId] = useState<string | null>(null)
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
   // 记录右键菜单
@@ -667,13 +669,24 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     flash('ok', `已删除连接「${record.name}」`)
   }
 
-  const handleRenameRecord = (record: ConnectionRecord) => {
-    const name = window.prompt('重命名连接', record.name)
-    if (!name || !name.trim() || name.trim() === record.name) return
-    const nextName = name.trim()
-    updateConnectionRecord(record.id, { name: nextName })
-    const stop = stops.find(s => s.id === record.id)
-    if (stop) addDatabase({ ...stop.db, name: nextName })
+  const handleEditRecord = (record: ConnectionRecord) => {
+    // 用 databases + 连接池判断“正在使用”，不依赖 stops 的派生 id
+    // （可视化建表刷新库信息时可能丢失 recordId，导致 stops id 对不上记录）
+    const opened = databases.some(db => {
+      if (!connectionPool.connections.some(c => c.id === db.connectionId)) return false
+      if (record.kind === 'local') {
+        return db.connectionId === LOCAL_CONNECTION_ID &&
+          (db.recordId === record.id || db.path === record.path)
+      }
+      return db.recordId === record.id || db.connectionId === record.id
+    })
+    const live = record.kind === 'ssh' ? liveForRecord(record) : null
+    const connecting = connectingRecordId === record.id
+    if (opened || live || connecting) {
+      flash('error', `连接「${record.name}」正在使用，请先关闭连接后再编辑`)
+      return
+    }
+    setEditingRecord(record)
   }
 
   const handleRecordContextMenu = (event: React.MouseEvent, record: ConnectionRecord) => {
@@ -1829,6 +1842,38 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
         }}
       />
 
+      <NewConnectionDialog
+        mode="edit"
+        open={editingRecord !== null}
+        initialRecord={editingRecord}
+        onClose={() => setEditingRecord(null)}
+        onUpdated={(record) => {
+          // 编辑前已要求关闭连接：同步或清理该记录“上次打开”的库元数据，
+          // 避免下次重连按旧路径恢复出一份重复的库
+          useAppStore.setState(state => {
+            const targetPath = record.kind === 'local' ? record.path : record.dbPath
+            const databases = state.databases.flatMap(db => {
+              const mine = db.recordId === record.id ||
+                (record.kind === 'ssh' && db.connectionId === record.id)
+              if (!mine) return [db]
+              // 用户清空了数据库路径：丢弃旧的“上次打开”，改为手动重新选择
+              if (!targetPath) return []
+              return [{ ...db, name: record.name, path: targetPath }]
+            })
+            const current = state.currentDatabase
+            const currentIsMine = !!current && (
+              current.recordId === record.id ||
+              (record.kind === 'ssh' && current.connectionId === record.id)
+            )
+            const currentDatabase = currentIsMine
+              ? (targetPath ? { ...current, name: record.name, path: targetPath } : null)
+              : current
+            return { databases, currentDatabase }
+          })
+          flash('ok', `已更新连接「${record.name}」`)
+        }}
+      />
+
       <ContextMenu
         isOpen={recordMenu.isOpen}
         x={recordMenu.x}
@@ -1840,11 +1885,20 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
             icon: <FolderOpen size={14} />,
             onClick: () => void openRecord(recordMenu.record!),
           },
-          ...(stops.some(s => s.id === recordMenu.record!.id)
+          ...(stops.some(s => s.id === recordMenu.record!.id) || liveForRecord(recordMenu.record!)
             ? [{
                 label: '关闭连接',
                 icon: <Power size={14} />,
-                onClick: () => void closeStop(recordMenu.record!.id),
+                onClick: () => {
+                  const record = recordMenu.record!
+                  if (stops.some(s => s.id === record.id)) {
+                    void closeStop(record.id)
+                    return
+                  }
+                  // 只连上、没成功打开库时也要能断开，否则无法编辑该记录
+                  const live = liveForRecord(record)
+                  if (live) void useAppStore.getState().removeFromPool(live.id)
+                },
               }]
             : []),
           ...(recordMenu.record.kind === 'ssh'
@@ -1859,9 +1913,9 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
               }]
             : []),
           {
-            label: '重命名',
+            label: '编辑连接',
             icon: <Pencil size={14} />,
-            onClick: () => handleRenameRecord(recordMenu.record!),
+            onClick: () => handleEditRecord(recordMenu.record!),
           },
           {
             label: '删除连接',

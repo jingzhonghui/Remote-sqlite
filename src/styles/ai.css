@@ -6,6 +6,8 @@
 .ai-panel {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
   height: 100%;
   min-width: 0;
   background: var(--surface);
@@ -166,7 +168,7 @@
 
 .ai-session__time {
   margin: 1px 0 0;
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--fg-dim);
 }
 
@@ -359,7 +361,7 @@
 
 .msg__time {
   margin: 3px 0 0;
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--fg-dim);
 }
 
@@ -386,7 +388,7 @@
   padding: 0 6px 0 8px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-2);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--fg-dim);
 }
 
@@ -725,6 +727,24 @@
 
 /* ---- 输入区 -------------------------------------------------------------- */
 
+/* 熔断后的「继续分析」条 */
+.ai-continue {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.ai-continue__text {
+  font-size: var(--fs-12);
+  color: var(--fg-muted);
+  line-height: 1.4;
+}
+
 .ai-compose {
   flex: 0 0 auto;
   padding: var(--sp-2) var(--sp-3) var(--sp-3);
@@ -793,8 +813,45 @@
 }
 
 .ai-compose__hint {
-  margin: 5px 0 0;
-  font-size: 10px;
+  margin: 0;
+  font-size: var(--fs-10);
   color: var(--fg-dim);
   text-align: center;
+}
+
+/* 输入区底栏：左侧切模型，右侧快捷键提示 */
+.ai-compose__bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 5px;
+}
+
+.ai-compose__bar .ai-compose__hint {
+  flex: 1;
+}
+
+.ai-model-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--fg-muted);
+}
+
+.ai-model-pick select {
+  max-width: 180px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-family: inherit;
+  font-size: var(--fs-11);
+}
+
+.ai-model-pick select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }

@@ -62,10 +62,18 @@ impl AiConfigStore {
 
     /// 读取完整配置（apiKey 解密后填充）
     pub fn get(&self) -> AiConfig {
-        let mut cfg = self
-            .store
-            .read_typed::<AiConfig>(CONFIG_FILE)
-            .unwrap_or_default();
+        // 解析失败时落回默认值，但留下日志——否则「配置明明填了却说没配置」
+        // 会是一个非常难查的现场。
+        let mut cfg = match self.store.read_json(CONFIG_FILE) {
+            Some(value) => match serde_json::from_value::<AiConfig>(value) {
+                Ok(cfg) => cfg,
+                Err(e) => {
+                    log::warn!("AI 配置解析失败，回落到默认配置: {e}");
+                    AiConfig::default()
+                }
+            },
+            None => AiConfig::default(),
+        };
         cfg.api_key = self.read_key();
         cfg
     }
@@ -135,5 +143,30 @@ mod tests {
         let v = serde_json::to_value(AiConfig::default()).unwrap();
         let back: AiConfig = serde_json::from_value(v).unwrap();
         assert!(!back.ready());
+    }
+
+    /// 诊断用：读取真实数据目录里的配置与凭据，确认「未配置」到底卡在哪一步。
+    /// 只在手动执行 `cargo test debug_read_real_config -- --ignored --nocapture` 时跑。
+    #[test]
+    #[ignore]
+    fn debug_read_real_config() {
+        let appdata = std::env::var("APPDATA").expect("APPDATA");
+        let dir = std::path::PathBuf::from(appdata).join("com.jzh.remotesqlite");
+        let cfg_store = AiConfigStore::new(Store::new(dir));
+        let cfg = cfg_store.get();
+        eprintln!(
+            "[debug] enabled={} model={:?} models={:?} base_url={:?} api_key_len={} ready={}",
+            cfg.enabled,
+            cfg.model,
+            cfg.models,
+            cfg.base_url,
+            cfg.api_key.len(),
+            cfg.ready()
+        );
+        eprintln!("[debug] raw config = {:?}", cfg_store.store.read_json(CONFIG_FILE));
+        eprintln!(
+            "[debug] raw key file = {:?}",
+            cfg_store.store.read_json("api-key.json")
+        );
     }
 }

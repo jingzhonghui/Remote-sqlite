@@ -114,7 +114,7 @@
 }
 
 .rail-label {
-  font-size: 10px;
+  font-size: var(--fs-10);
   line-height: 1;
   letter-spacing: 0.02em;
   font-weight: 400;
@@ -187,7 +187,7 @@
 /* ------------------------------- 通用小件 ------------------------------ */
 .eyebrow {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   letter-spacing: 0.16em;
   color: var(--fg-dim);
   text-transform: uppercase;
@@ -285,7 +285,7 @@
   border: 1px solid var(--line);
   background: var(--surface-2);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   letter-spacing: 0.04em;
   color: var(--fg-dim);
 }

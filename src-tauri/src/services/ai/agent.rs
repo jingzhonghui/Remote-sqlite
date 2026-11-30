@@ -3,7 +3,7 @@
 //! 对应 `electron/ai/agents/sql-agent.ts`。
 //!
 //! 设计要点：
-//! - 工具循环最多 `MAX_ROUNDS` 轮，防止模型无限调用工具；
+//! - 工具循环有熔断：达到配置轮数或检测到重复调用即停止，并强制模型总结；
 //! - 危险操作通过 `oneshot` 暂停，`ai_confirm` 命令唤醒，绝不 sleep 轮询；
 //! - 取消通过 `AtomicBool` + `AppError::Abort` 短路；
 //! - 事件通过回调实时推给 Tauri 层（→ 前端）。
@@ -24,10 +24,36 @@ use crate::error::{AppError, AppResult};
 use crate::services::sqlite::DbService;
 use crate::services::store::Store;
 
-/// 单次对话最多允许的工具调用轮数
-pub const MAX_ROUNDS: usize = 8;
+/// 连续多少轮「工具名 + 参数」完全一致就判定为死循环
+const LOOP_REPEAT_LIMIT: usize = 3;
 /// 单个工具结果回填给模型时的最大字符数（防止上下文爆掉）
 const MAX_TOOL_RESULT_CHARS: usize = 12_000;
+/// 熔断后的强制总结指令。
+///
+/// 用 user 消息而不是 assistant 预填充：部分模型（如 Claude 系列）不接受
+/// 以 assistant 结尾的请求，会直接 400（opencode 也踩过这个坑）。
+const SUMMARY_INSTRUCTION: &str = "工具调用已停止（达到轮数上限或检测到重复调用）。\
+请基于上面的对话与工具结果，直接给出目前的分析结论：\n\
+1. 已经确认的事实\n\
+2. 发现的问题与影响\n\
+3. 建议的下一步\n\
+不要再调用工具，用中文回答。";
+
+/// 循环提前结束的原因（正常「模型不再调用工具」不在此列）
+#[derive(Clone, Copy)]
+enum StopReason {
+    MaxRounds,
+    LoopDetected,
+}
+
+/// 一组工具调用的指纹，用于检测「模型反复做同一件事」。
+fn calls_signature(calls: &[ToolCall]) -> String {
+    calls
+        .iter()
+        .map(|c| format!("{}:{}", c.function.name, c.function.arguments))
+        .collect::<Vec<_>>()
+        .join("|")
+}
 
 /// 待确认的挂起点
 pub struct PendingConfirm {
@@ -217,7 +243,24 @@ impl Agent {
         let mut full_text = String::new();
 
         // 3. ReAct 循环
-        for round in 0..MAX_ROUNDS {
+        //
+        // 结束方式（优先级从高到低）：
+        // 1) 模型返回不带工具调用的文本 —— 正常结束；
+        // 2) 连续多轮调用完全相同的工具（名 + 参数）—— 判定死循环，提前熔断；
+        // 3) 达到配置的轮数上限（0 = 不限制）。
+        // 2/3 触发后都会再发一轮「不带工具」的请求强制模型总结，
+        // 保证用户永远能拿到阶段性结论（对齐 opencode v2 的做法）。
+        let max_rounds = cfg0.max_tool_rounds.max(0) as usize;
+        let mut round = 0usize;
+        let mut last_signature: Option<String> = None;
+        let mut repeat_count = 0usize;
+        let mut stop_reason: Option<StopReason> = None;
+
+        loop {
+            if max_rounds > 0 && round >= max_rounds {
+                stop_reason = Some(StopReason::MaxRounds);
+                break;
+            }
             if cancel.load(Ordering::SeqCst) {
                 emit(StreamEvent::Error {
                     message: "已中止".into(),
@@ -305,10 +348,73 @@ impl Agent {
                 });
             }
 
-            if round == MAX_ROUNDS - 1 {
-                emit(StreamEvent::Token {
-                    content: "\n\n（已达到最大工具调用轮数，先给出目前的分析结果）".into(),
-                });
+            // 死循环判定：连续 LOOP_REPEAT_LIMIT 轮调用签名完全相同
+            let signature = calls_signature(&calls);
+            if last_signature.as_deref() == Some(signature.as_str()) {
+                repeat_count += 1;
+            } else {
+                repeat_count = 1;
+                last_signature = Some(signature);
+            }
+            if repeat_count >= LOOP_REPEAT_LIMIT {
+                stop_reason = Some(StopReason::LoopDetected);
+                break;
+            }
+
+            round += 1;
+        }
+
+        // 熔断后强制总结：不带工具再发一轮，确保不会「停在半句话」。
+        if let Some(reason) = stop_reason {
+            let reason_code = match reason {
+                StopReason::MaxRounds => "max_rounds",
+                StopReason::LoopDetected => "loop_detected",
+            };
+            emit(StreamEvent::Stopped {
+                reason: reason_code.into(),
+            });
+            let notice = match reason {
+                StopReason::MaxRounds => format!(
+                    "\n\n（已达到工具调用轮数上限 {max_rounds}，正在整理已有结果…）\n\n"
+                ),
+                StopReason::LoopDetected => {
+                    "\n\n（检测到重复的工具调用，正在整理已有结果…）\n\n".to_string()
+                }
+            };
+            emit(StreamEvent::Token {
+                content: notice.clone(),
+            });
+            full_text.push_str(&notice);
+
+            messages.push(ChatMsg::user(SUMMARY_INSTRUCTION));
+            let mut summary = String::new();
+            let res = client
+                .stream_chat(&messages, None, Some(cancel.clone()), |d: Delta| {
+                    if let Some(c) = &d.content {
+                        summary.push_str(c);
+                        emit(StreamEvent::Token {
+                            content: c.clone(),
+                        });
+                    }
+                })
+                .await;
+            match res {
+                Ok(_) => full_text.push_str(&summary),
+                Err(AppError::Abort) => {
+                    emit(StreamEvent::Error {
+                        message: "已中止".into(),
+                        code: Some("ABORTED".into()),
+                    });
+                    return Err(AppError::Abort);
+                }
+                Err(e) => {
+                    // 总结失败不抹掉已经产生的分析内容，提示后正常收尾。
+                    let msg = format!("\n\n（整理阶段请求失败：{e}）");
+                    emit(StreamEvent::Token {
+                        content: msg.clone(),
+                    });
+                    full_text.push_str(&msg);
+                }
             }
         }
 
@@ -568,5 +674,30 @@ mod tests {
     fn extract_sql_unnamed_fence() {
         let s = "```\nSELECT 2\n```";
         assert_eq!(extract_sql(s), "SELECT 2");
+    }
+
+    fn mk_call(name: &str, args: &str) -> ToolCall {
+        ToolCall {
+            id: "call_1".into(),
+            kind: "function".into(),
+            function: super::super::llm::FunctionCall {
+                name: name.into(),
+                arguments: args.into(),
+            },
+        }
+    }
+
+    #[test]
+    fn signature_same_for_identical_calls() {
+        let a = calls_signature(&[mk_call("execute_query", "{\"sql\":\"SELECT 1\"}")]);
+        let b = calls_signature(&[mk_call("execute_query", "{\"sql\":\"SELECT 1\"}")]);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn signature_differs_when_arguments_change() {
+        let a = calls_signature(&[mk_call("execute_query", "{\"sql\":\"SELECT 1\"}")]);
+        let b = calls_signature(&[mk_call("execute_query", "{\"sql\":\"SELECT 2\"}")]);
+        assert_ne!(a, b);
     }
 }

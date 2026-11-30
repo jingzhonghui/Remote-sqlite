@@ -214,7 +214,8 @@ function TableCreateEditor() {
           if (tablesResult.success) {
             const dbName = basename(currentDatabase.path)
             addDatabase({
-              path: currentDatabase.path,
+              // 保留 recordId 等元信息，否则左栏的停靠/记录关联会断
+              ...currentDatabase,
               name: dbName,
               tables: tablesResult.tables.map(name => ({ name, columns: [], indexes: [], rowCount: undefined })),
               connectionId: conn.id,

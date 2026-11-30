@@ -32,6 +32,8 @@ interface AIState {
   // UI 状态
   isPanelOpen: boolean
   isGenerating: boolean
+  /** 上一次运行因轮数上限/重复调用被熔断时的原因，用于显示「继续分析」 */
+  stoppedReason: string | null
   pendingConfirmation: DangerousOperation | null
   abortStream?: () => void
 
@@ -77,6 +79,7 @@ export const useAIStore = create<AIState>()((set, get) => ({
   },
   isPanelOpen: false,
   isGenerating: false,
+  stoppedReason: null,
   pendingConfirmation: null,
 
   // Actions - 会话管理
@@ -116,6 +119,7 @@ export const useAIStore = create<AIState>()((set, get) => ({
       sessions: [...state.sessions, newSession],
       currentSessionId: newSession.id,
       messages: [],
+      stoppedReason: null,
     }))
 
     // 同步到主进程以便持久化
@@ -130,6 +134,7 @@ export const useAIStore = create<AIState>()((set, get) => ({
       set({
         currentSessionId: sessionId,
         messages: session.messages,
+        stoppedReason: null,
       })
     }
   },
@@ -160,6 +165,7 @@ export const useAIStore = create<AIState>()((set, get) => ({
       sessions: [],
       currentSessionId: null,
       messages: [],
+      stoppedReason: null,
     })
   },
 
@@ -229,7 +235,7 @@ export const useAIStore = create<AIState>()((set, get) => ({
   },
 
   clearMessages: () => {
-    set({ messages: [] })
+    set({ messages: [], stoppedReason: null })
   },
 
   // Actions - 流式状态
@@ -241,6 +247,7 @@ export const useAIStore = create<AIState>()((set, get) => ({
         isTyping: true,
       },
       isGenerating: true,
+      stoppedReason: null,
     })
   },
 
@@ -374,6 +381,10 @@ export const useAIStore = create<AIState>()((set, get) => ({
 
       case 'confirmation_required':
         get().setPendingConfirmation(event.operation)
+        break
+
+      case 'stopped':
+        set({ stoppedReason: event.reason })
         break
 
       case 'complete':

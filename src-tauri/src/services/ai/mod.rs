@@ -12,11 +12,13 @@ pub mod agent;
 pub mod analytics;
 pub mod config;
 pub mod llm;
+pub mod model_catalog;
 pub mod prompts;
+pub mod responses;
 pub mod safety;
 pub mod tools;
 pub mod types;
 
-pub use agent::{Agent, ConfirmAnswer, ConfirmMap, PendingConfirm, MAX_ROUNDS};
+pub use agent::{Agent, ConfirmAnswer, ConfirmMap, PendingConfirm};
 pub use config::AiConfigStore;
 pub use types::{AiConfig, ChatSession, DatabaseContext, StreamEvent};

@@ -238,6 +238,38 @@ pub async fn ai_set_config(state: tauri::State<'_, AppState>, config: Value) -> 
     })
 }
 
+/// 拉取模型列表（`GET {baseUrl}/models`）。
+///
+/// `apiKey` 为空时回退到已保存的 Key，方便「先保存 Key 再点获取模型」。
+#[tauri::command]
+pub async fn ai_fetch_models(
+    state: tauri::State<'_, AppState>,
+    params: Value,
+) -> AppResult<Value> {
+    let base_url = params
+        .get("baseUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let provided_key = params
+        .get("apiKey")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let api_key = if provided_key.trim().is_empty() {
+        state.config_store.get().api_key
+    } else {
+        provided_key
+    };
+
+    Ok(
+        match crate::services::ai::model_catalog::fetch_models(&base_url, &api_key).await {
+            Ok(models) => json!({ "success": true, "models": models }),
+            Err(message) => json!({ "success": false, "message": message }),
+        },
+    )
+}
+
 // ---------------------------------------------------------------------------
 // AI：流式对话
 // ---------------------------------------------------------------------------
@@ -273,6 +305,9 @@ pub async fn ai_chat_stream(
     state: tauri::State<'_, AppState>,
     params: Value,
 ) -> AppResult<Value> {
+    // 每次对话前从磁盘重读配置：避免 UI 刚保存、Agent 快照还是旧值时误报「未配置」。
+    state.refresh_agent_config().await;
+
     let input = params
         .get("input")
         .and_then(|v| v.as_str())

@@ -9,8 +9,8 @@
 /** SQL 安全级别 */
 export type SafetyLevel = 'safe' | 'warning' | 'dangerous'
 
-/** AI 提供商类型 */
-export type AIProvider = 'openai' | 'openai-compatible'
+/** AI 接口格式（协议） */
+export type AIApiFormat = 'openai-compatible' | 'openai-responses'
 
 /** 流式事件类型 */
 export type StreamEventType =
@@ -22,6 +22,7 @@ export type StreamEventType =
   | 'sql_result'
   | 'analysis'
   | 'confirmation_required'
+  | 'stopped'
   | 'complete'
   | 'error'
 
@@ -66,14 +67,20 @@ export interface ExecutionPolicy {
 export interface AIConfig {
   // 基础配置
   enabled: boolean
-  provider: AIProvider
+  /** 接口格式：兼容 /chat/completions，或官方 /responses */
+  apiFormat: AIApiFormat
   apiKey: string
   baseUrl?: string
+  /** 当前使用的模型 */
   model: string
+  /** 可选模型清单（设置页维护，对话窗口据此切换） */
+  models: string[]
 
   // 生成参数
   temperature: number
   maxTokens: number
+  /** 单次对话的工具调用轮数上限；0 表示不限制 */
+  maxToolRounds: number
 
   // 执行配置
   execution: ExecutionPolicy
@@ -96,11 +103,14 @@ export interface AIConfig {
 /** AI 配置（不含敏感信息，用于显示） */
 export interface AIConfigDisplay {
   enabled: boolean
-  provider: AIProvider
+  apiFormat: AIApiFormat
   baseUrl?: string
   model: string
+  models: string[]
   temperature: number
   maxTokens: number
+  /** 单次对话的工具调用轮数上限；0 表示不限制 */
+  maxToolRounds: number
   execution: ExecutionPolicy
   analysis: {
     autoAnalyze: boolean
@@ -248,6 +258,12 @@ export interface CompleteEvent extends BaseStreamEvent {
   summary?: string
 }
 
+/** 工具循环被熔断（轮数上限 / 重复调用），随后会强制总结 */
+export interface StoppedEvent extends BaseStreamEvent {
+  type: 'stopped'
+  reason: string
+}
+
 /** 错误事件 */
 export interface ErrorEvent extends BaseStreamEvent {
   type: 'error'
@@ -265,6 +281,7 @@ export type StreamEvent =
   | SQLResultEvent
   | AnalysisEvent
   | ConfirmationRequiredEvent
+  | StoppedEvent
   | CompleteEvent
   | ErrorEvent
 
@@ -441,12 +458,14 @@ export interface AIIPCAPI {
 /** 默认 AI 配置 */
 export const DEFAULT_AI_CONFIG: AIConfig = {
   enabled: false,
-  provider: 'openai',
+  apiFormat: 'openai-compatible',
   apiKey: '',
   baseUrl: 'https://api.openai.com/v1',
-  model: 'gpt-4',
+  model: 'gpt-4o',
+  models: [],
   temperature: 0.3,
   maxTokens: 4096,
+  maxToolRounds: 24,
   execution: {
     safe: {
       autoExecute: true,

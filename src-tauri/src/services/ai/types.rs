@@ -63,6 +63,11 @@ pub enum StreamEvent {
     ConfirmationRequired {
         operation: DangerousOperation,
     },
+    /// 工具循环被熔断（轮数上限 / 重复调用），随后会强制模型总结。
+    Stopped {
+        /// `max_rounds` | `loop_detected`
+        reason: String,
+    },
     Complete {
         #[serde(skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
@@ -179,19 +184,41 @@ pub struct AnalysisConfig {
 pub struct ContextConfig {
     pub max_history_messages: i64,
     pub cache_schema: bool,
+    /// 前端字段名是 `schemaCacheTTL`（TTL 全大写），与自动 camelCase 的
+    /// `schemaCacheTtl` 不一致；不显式指定会让整个 AI 配置反序列化失败。
+    #[serde(rename = "schemaCacheTTL")]
     pub schema_cache_ttl: i64,
 }
 
+/// 接口格式缺省值。旧配置没有这个字段，必须回落到兼容协议，
+/// 否则升级后所有人的连接都会变成未知格式。
+fn default_api_format() -> String {
+    "openai-compatible".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+// 配置是「部分可信」的数据：磁盘文件由本模块写出，会剔除 apiKey；
+// 容器级 default 保证缺字段时回落到默认值而不是整份配置解析失败。
+#[serde(rename_all = "camelCase", default)]
 pub struct AiConfig {
     pub enabled: bool,
-    pub provider: String,
+    /// 接口格式：`openai-compatible`（/chat/completions）或 `openai-responses`（/responses）
+    #[serde(default = "default_api_format")]
+    pub api_format: String,
     pub api_key: String,
     pub base_url: Option<String>,
+    /// 当前使用的模型
     pub model: String,
+    /// 可选模型清单（设置页维护，对话窗口据此切换）
+    #[serde(default)]
+    pub models: Vec<String>,
     pub temperature: f32,
     pub max_tokens: i64,
+    /// 单次对话允许的工具调用轮数上限；`0` 表示不限制。
+    ///
+    /// 无论上限多少，达到后都会额外发一轮「不带工具」的总结请求，
+    /// 因此用户不会看到「停在半句话」。
+    pub max_tool_rounds: i64,
     pub execution: ExecutionPolicy,
     pub analysis: AnalysisConfig,
     pub context: ContextConfig,
@@ -202,12 +229,14 @@ impl Default for AiConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            provider: "openai-compatible".into(),
+            api_format: default_api_format(),
             api_key: String::new(),
             base_url: Some("https://api.openai.com/v1".into()),
             model: "gpt-4o".into(),
+            models: Vec::new(),
             temperature: 0.7,
             max_tokens: 4096,
+            max_tool_rounds: 24,
             execution: ExecutionPolicy {
                 safe: SafePolicy {
                     auto_execute: true,
@@ -242,5 +271,88 @@ impl AiConfig {
     /// 已启用且具备调用条件
     pub fn ready(&self) -> bool {
         self.enabled && !self.api_key.trim().is_empty() && !self.model.trim().is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 前端保存时发送的完整形状（含新字段），必须能反序列化并判定为可用。
+    #[test]
+    fn parses_frontend_payload_with_new_fields() {
+        let v = json!({
+            "enabled": true,
+            "apiFormat": "openai-responses",
+            "apiKey": "sk-test",
+            "baseUrl": "https://api.example.com/v1",
+            "model": "gpt-4o",
+            "models": ["gpt-4o", "o3"],
+            "temperature": 0.3,
+            "maxTokens": 4096,
+            "execution": {
+                "safe": { "autoExecute": true, "showConfirmation": false },
+                "warning": { "autoExecute": true, "showConfirmation": false, "maxRows": 1000 },
+                "dangerous": { "autoExecute": false, "showConfirmation": true, "requireDoubleConfirm": true }
+            },
+            "analysis": { "autoAnalyze": true, "maxAnalysisRows": 10000, "generateVisualization": true },
+            "context": { "maxHistoryMessages": 20, "cacheSchema": true, "schemaCacheTTL": 300 }
+        });
+        let cfg: AiConfig = serde_json::from_value(v).expect("前端配置应能解析");
+        assert!(cfg.ready());
+        assert_eq!(cfg.api_format, "openai-responses");
+        assert_eq!(cfg.models, vec!["gpt-4o", "o3"]);
+    }
+
+    /// 磁盘上的配置是 `update()` 写出的：它会剔除 apiKey（密钥单独存凭据库）。
+    /// 因此读盘时必须允许缺 apiKey，否则每次启动都回落默认值。
+    #[test]
+    fn parses_disk_payload_without_api_key() {
+        let mut v = serde_json::to_value(AiConfig::default()).unwrap();
+        v.as_object_mut().unwrap().remove("apiKey");
+        v["enabled"] = json!(true);
+        v["model"] = json!("deepseek-flash");
+        let cfg: AiConfig = serde_json::from_value(v).expect("磁盘配置不含 apiKey，必须能解析");
+        assert!(cfg.enabled);
+        assert_eq!(cfg.model, "deepseek-flash");
+    }
+
+    /// 工具轮数上限缺失时（旧配置）回落默认 24；显式填 0 表示不限制。
+    #[test]
+    fn max_tool_rounds_defaults_and_zero() {
+        let mut v = serde_json::to_value(AiConfig::default()).unwrap();
+        v.as_object_mut().unwrap().remove("maxToolRounds");
+        let cfg: AiConfig = serde_json::from_value(v).unwrap();
+        assert_eq!(cfg.max_tool_rounds, 24);
+
+        let v2 = json!({ "maxToolRounds": 0 });
+        let cfg2: AiConfig = serde_json::from_value(v2).unwrap();
+        assert_eq!(cfg2.max_tool_rounds, 0);
+    }
+
+    /// 旧版本配置没有 apiFormat / models，必须回落而不报错。
+    #[test]
+    fn parses_legacy_payload_without_new_fields() {
+        let v = json!({
+            "enabled": true,
+            "provider": "openai",
+            "apiKey": "sk-test",
+            "baseUrl": "https://api.openai.com/v1",
+            "model": "gpt-4",
+            "temperature": 0.3,
+            "maxTokens": 4096,
+            "execution": {
+                "safe": { "autoExecute": true, "showConfirmation": false },
+                "warning": { "autoExecute": true, "showConfirmation": false, "maxRows": 1000 },
+                "dangerous": { "autoExecute": false, "showConfirmation": true, "requireDoubleConfirm": true }
+            },
+            "analysis": { "autoAnalyze": true, "maxAnalysisRows": 10000, "generateVisualization": true },
+            "context": { "maxHistoryMessages": 20, "cacheSchema": true, "schemaCacheTTL": 300 }
+        });
+        let cfg: AiConfig = serde_json::from_value(v).expect("旧配置应能解析");
+        assert!(cfg.ready());
+        assert_eq!(cfg.api_format, "openai-compatible");
+        assert!(cfg.models.is_empty());
     }
 }

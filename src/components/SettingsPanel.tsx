@@ -1,10 +1,11 @@
 import {
   X, Sun, Moon, Minus, Plus, Bot, Check, AlertCircle, Eye, EyeOff,
-  SlidersHorizontal, FileCode2, Command, CircleDot,
+  SlidersHorizontal, FileCode2, Command, CircleDot, RefreshCw, Trash2,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useAppStore, type Theme } from '../stores/useAppStore'
-import type { AIProvider } from '../types/ai'
+import type { AIApiFormat } from '../types/ai'
+import AiModelCatalogDialog from './ai/AiModelCatalogDialog'
 import '../styles/settings.css'
 
 interface SettingsPanelProps {
@@ -24,8 +25,38 @@ interface SettingsTabItem {
 
 export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
   const { theme, setTheme, fontSize, setFontSize, aiConfig, setAIConfig } = useAppStore()
+  const apiFormatOptions: {
+    value: AIApiFormat
+    label: string
+    hint: string
+    baseUrlPlaceholder: string
+  }[] = [
+    {
+      value: 'openai-compatible',
+      label: 'OpenAI Compatible',
+      hint: '标准 /chat/completions，中转站与自建服务的通用选择',
+      baseUrlPlaceholder: 'https://api.example.com/v1',
+    },
+    {
+      value: 'openai-responses',
+      label: 'OpenAI Responses',
+      hint: '官方新版 /responses 接口，支持内置工具与更长上下文',
+      baseUrlPlaceholder: 'https://api.openai.com/v1',
+    },
+  ]
+  const currentFormat =
+    apiFormatOptions.find((option) => option.value === aiConfig.apiFormat) ?? apiFormatOptions[0]
+  /** 旧持久化数据可能没有 models 字段，这里兜底 */
+  const modelList = Array.isArray(aiConfig.models) ? aiConfig.models : []
+  /** 模型清单：为空时用当前模型兜底，避免首次配置看到空白 */
+  const modelRows = modelList.length > 0 ? modelList : [aiConfig.model]
+
   const [showApiKey, setShowApiKey] = useState(false)
   const [activeTab, setActiveTab] = useState<SettingsTab>('general')
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [catalogCandidates, setCatalogCandidates] = useState<string[]>([])
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const [modelError, setModelError] = useState('')
 
   const themeOptions: { value: Theme; label: string; icon: React.ReactNode; desc: string }[] = [
     { value: 'dark', label: '深色模式', icon: <Moon size={20} />, desc: '经典暗色，护眼舒适' },
@@ -34,20 +65,10 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
 
   const fontSizeOptions = [
     { value: 12, label: '小' },
-    { value: 14, label: '默认' },
-    { value: 16, label: '中' },
+    { value: 14, label: '中' },
+    { value: 16, label: '默认' },
     { value: 18, label: '大' },
   ]
-
-  const providerOptions: { value: AIProvider; label: string }[] = [
-    { value: 'openai', label: 'OpenAI' },
-    { value: 'openai-compatible', label: 'OpenAI 兼容 API' },
-  ]
-
-  const modelOptions: Record<AIProvider, string[]> = {
-    openai: ['gpt-4', 'gpt-4-turbo', 'gpt-3.5-turbo'],
-    'openai-compatible': ['自定义'],
-  }
 
   const shortcutGroups: { title: string; items: { name: string; keys: string[] }[] }[] = [
     {
@@ -93,15 +114,78 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
       },
     })
 
+  // 模型清单操作：编辑、增删、设为当前
+  const commitModelRows = (rows: string[], nextModel?: string) =>
+    setAIConfig({
+      models: rows,
+      ...(nextModel !== undefined ? { model: nextModel } : {}),
+    })
+
+  const setModelRow = (index: number, value: string) => {
+    const rows = [...modelRows]
+    const previous = rows[index]
+    rows[index] = value
+    commitModelRows(rows, previous && previous === aiConfig.model ? value : undefined)
+  }
+
+  const addModelRow = () => commitModelRows([...modelRows, ''])
+
+  const removeModelRow = (index: number) => {
+    const rows = [...modelRows]
+    const [removed] = rows.splice(index, 1)
+    const nextModel =
+      removed && removed === aiConfig.model
+        ? rows.find((id) => id.trim()) ?? ''
+        : undefined
+    commitModelRows(rows, nextModel)
+  }
+
+  const handleFetchModels = async () => {
+    if (fetchingModels) return
+    setModelError('')
+    setFetchingModels(true)
+    try {
+      const result = await (window as any).electronAPI?.ai?.fetchModels({
+        baseUrl: (aiConfig.baseUrl || '').trim(),
+        apiKey: aiConfig.apiKey.trim() || undefined,
+      })
+      if (!result?.success) {
+        setModelError(result?.message || '获取模型列表失败')
+        return
+      }
+      const models: string[] = result.models ?? []
+      // 候选 = 已选清单 ∪ 当前模型 ∪ 本次拉到
+      const merged: string[] = []
+      for (const id of [...modelRows, aiConfig.model, ...models]) {
+        const value = id.trim()
+        if (value && !merged.includes(value)) merged.push(value)
+      }
+      setCatalogCandidates(merged)
+      setCatalogOpen(true)
+    } catch (error) {
+      setModelError(error instanceof Error ? error.message : '获取模型列表失败')
+    } finally {
+      setFetchingModels(false)
+    }
+  }
+
+  const handleCatalogConfirm = (models: string[]) => {
+    const nextModel = models.includes(aiConfig.model) ? aiConfig.model : models[0] ?? ''
+    setAIConfig({ models, model: nextModel })
+    setModelError('')
+    setCatalogOpen(false)
+  }
+
   return (
-    <div className="modal" onClick={onClose}>
-      <div
-        className="settings"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-title"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <>
+      <div className="modal" onClick={onClose}>
+        <div
+          className="settings"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-title"
+          onClick={(e) => e.stopPropagation()}
+        >
         {/* 头部 */}
         <header className="settings__head">
           <div className="settings__titles">
@@ -170,36 +254,23 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                   ))}
                 </div>
 
-                <h3 className="set-section__title">语言</h3>
-                <p className="set-section__desc">界面语言固定为简体中文。</p>
+                <h3 className="set-section__title">界面字号</h3>
+                <p className="set-section__desc">
+                  影响侧栏、表格、菜单等界面文字；代码编辑器可在编辑器工具栏单独调整。
+                </p>
                 <div className="set-row">
                   <div className="set-row__text">
-                    <span className="set-row__name">界面语言</span>
-                    <span className="set-row__desc">当前版本仅提供简体中文</span>
-                  </div>
-                  <select className="select set-row__control" value="zh-CN" disabled aria-label="界面语言">
-                    <option value="zh-CN">简体中文</option>
-                  </select>
-                </div>
-              </section>
-            )}
-
-            {/* ------------------------------ 编辑器 ---------------------------- */}
-            {activeTab === 'editor' && (
-              <section className="set-section">
-                <h3 className="set-section__title">编辑器</h3>
-                <p className="set-section__desc">作为界面基准字号，整体界面与表格密度同步缩放（10–24px）。</p>
-                <div className="set-row">
-                  <div className="set-row__text">
-                    <span className="set-row__name">基准字号</span>
-                    <span className="set-row__desc">当前 <span className="mono">{fontSize}px</span></span>
+                    <span className="set-row__name">字号大小</span>
+                    <span className="set-row__desc">
+                      当前 <span className="mono">{fontSize}px</span>（12–20px）
+                    </span>
                   </div>
                   <div className="set-stepper">
                     <button
                       type="button"
                       className="set-stepper__btn"
-                      onClick={() => setFontSize(Math.max(10, fontSize - 1))}
-                      disabled={fontSize <= 10}
+                      onClick={() => setFontSize(Math.max(12, fontSize - 1))}
+                      disabled={fontSize <= 12}
                       title="减小"
                       aria-label="减小字号"
                     >
@@ -209,8 +280,8 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                     <button
                       type="button"
                       className="set-stepper__btn"
-                      onClick={() => setFontSize(Math.min(24, fontSize + 1))}
-                      disabled={fontSize >= 24}
+                      onClick={() => setFontSize(Math.min(20, fontSize + 1))}
+                      disabled={fontSize >= 20}
                       title="增大"
                       aria-label="增大字号"
                     >
@@ -221,7 +292,7 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
 
                 <div className="set-row set-row--stack">
                   <div className="set-row__text">
-                    <span className="set-row__name">预设档位</span>
+                    <span className="set-row__name">快捷档位</span>
                     <span className="set-row__desc">一键切换到常用字号</span>
                   </div>
                   <div className="seg set-seg">
@@ -240,6 +311,25 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                   </div>
                 </div>
 
+                <h3 className="set-section__title">语言</h3>
+                <p className="set-section__desc">界面语言固定为简体中文。</p>
+                <div className="set-row">
+                  <div className="set-row__text">
+                    <span className="set-row__name">界面语言</span>
+                    <span className="set-row__desc">当前版本仅提供简体中文</span>
+                  </div>
+                  <select className="select set-row__control" value="zh-CN" disabled aria-label="界面语言">
+                    <option value="zh-CN">简体中文</option>
+                  </select>
+                </div>
+              </section>
+            )}
+
+            {/* ------------------------------ 编辑器 ---------------------------- */}
+            {activeTab === 'editor' && (
+              <section className="set-section">
+                <h3 className="set-section__title">编辑器</h3>
+                <p className="set-section__desc">SQL 代码编辑器的缩进等偏好；字号可在编辑器工具栏单独调整。</p>
                 <div className="set-row set-row--stack">
                   <div className="set-row__text">
                     <span className="set-row__name">SQL 缩进</span>
@@ -310,20 +400,35 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
 
                 {aiConfig.enabled && (
                   <>
-                    <h3 className="set-section__title">服务商</h3>
-                    <p className="set-section__desc">凭据加密保存在本机，不会随查询发送到远端服务器。</p>
-                    <div className="seg set-seg set-seg--block">
-                      {providerOptions.map((option) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          className="seg__item"
-                          data-active={aiConfig.provider === option.value}
-                          onClick={() => setAIConfig({ provider: option.value })}
-                        >
-                          {option.label}
-                        </button>
-                      ))}
+                    <h3 className="set-section__title">接口格式</h3>
+                    <p className="set-section__desc">决定请求走哪套 HTTP 协议；两种格式都支持自定义 Base URL。</p>
+                    <div className="form-field set-field">
+                      <select
+                        className="select"
+                        value={aiConfig.apiFormat || 'openai-compatible'}
+                        onChange={(e) => setAIConfig({ apiFormat: e.target.value as AIApiFormat })}
+                        aria-label="接口格式"
+                      >
+                        {apiFormatOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="form-field__hint">{currentFormat.hint}</p>
+                    </div>
+
+                    <div className="form-field set-field">
+                      <label className="form-field__label" htmlFor="settings-base-url">Base URL</label>
+                      <input
+                        id="settings-base-url"
+                        type="text"
+                        value={aiConfig.baseUrl || ''}
+                        onChange={(e) => setAIConfig({ baseUrl: e.target.value })}
+                        placeholder={currentFormat.baseUrlPlaceholder}
+                        className="input mono"
+                      />
+                      <p className="form-field__hint">通常以 <span className="mono">/v1</span> 结尾，可填完整端点。</p>
                     </div>
 
                     <div className="form-field set-field">
@@ -351,48 +456,81 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                       <p className="form-field__hint">API Key 将加密存储在本地。</p>
                     </div>
 
-                    {aiConfig.provider === 'openai-compatible' && (
-                      <div className="form-field set-field">
-                        <label className="form-field__label" htmlFor="settings-base-url">Base URL</label>
-                        <input
-                          id="settings-base-url"
-                          type="text"
-                          value={aiConfig.baseUrl || ''}
-                          onChange={(e) => setAIConfig({ baseUrl: e.target.value })}
-                          placeholder="https://api.example.com/v1"
-                          className="input mono"
-                        />
-                        <p className="form-field__hint">需兼容 OpenAI Chat Completions 协议。</p>
+                    <div className="form-field set-field">
+                      <div className="ai-model-head">
+                        <span className="form-field__label">模型</span>
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          onClick={() => void handleFetchModels()}
+                          disabled={fetchingModels}
+                          title="从服务端拉取模型列表"
+                        >
+                          <RefreshCw size={12} className={fetchingModels ? 'spin' : ''} />
+                          {fetchingModels ? '获取中…' : '获取模型'}
+                        </button>
                       </div>
-                    )}
+
+                      <div className="ai-model-list">
+                        {modelRows.map((model, index) => (
+                          <div className="ai-model-row" key={index}>
+                            <button
+                              type="button"
+                              className="ai-model-row__current"
+                              data-active={!!model && aiConfig.model === model}
+                              onClick={() => model && setAIConfig({ model })}
+                              title="设为当前模型"
+                              aria-label="设为当前模型"
+                            >
+                              <Check size={12} />
+                            </button>
+                            <input
+                              className="input mono"
+                              value={model}
+                              onChange={(e) => setModelRow(index, e.target.value)}
+                              placeholder="模型名称，如 deepseek-chat"
+                            />
+                            <button
+                              type="button"
+                              className="icon-btn icon-btn--xs icon-btn--danger"
+                              onClick={() => removeModelRow(index)}
+                              title="移除这个模型"
+                              aria-label="移除这个模型"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        ))}
+                        <button type="button" className="btn btn--sm ai-model-add" onClick={addModelRow}>
+                          <Plus size={12} />
+                          添加模型
+                        </button>
+                      </div>
+
+                      {modelError && <p className="form-field__error">{modelError}</p>}
+                      <p className="form-field__hint">
+                        打勾的是当前模型；可在对话窗口随时切换。生成温度 <span className="mono">{aiConfig.temperature}</span>，最大输出 <span className="mono">{aiConfig.maxTokens}</span> tokens。
+                      </p>
+                    </div>
 
                     <div className="form-field set-field">
-                      <label className="form-field__label" htmlFor="settings-model">模型</label>
-                      {aiConfig.provider === 'openai' ? (
-                        <div className="set-pills" role="group" aria-label="模型">
-                          {modelOptions['openai'].map((model) => (
-                            <button
-                              key={model}
-                              type="button"
-                              className="set-pill mono"
-                              data-active={aiConfig.model === model}
-                              onClick={() => setAIConfig({ model })}
-                            >
-                              {model}
-                            </button>
-                          ))}
-                        </div>
-                      ) : (
-                        <input
-                          id="settings-model"
-                          type="text"
-                          value={aiConfig.model}
-                          onChange={(e) => setAIConfig({ model: e.target.value })}
-                          placeholder="输入模型名称"
-                          className="input mono"
-                        />
-                      )}
-                      <p className="form-field__hint">生成温度 <span className="mono">{aiConfig.temperature}</span>，最大输出 <span className="mono">{aiConfig.maxTokens}</span> tokens。</p>
+                      <label className="form-field__label" htmlFor="settings-max-tool-rounds">
+                        工具调用轮数上限
+                      </label>
+                      <input
+                        id="settings-max-tool-rounds"
+                        type="number"
+                        min={0}
+                        step={1}
+                        value={aiConfig.maxToolRounds ?? 24}
+                        onChange={(e) =>
+                          setAIConfig({ maxToolRounds: Math.max(0, Math.floor(Number(e.target.value) || 0)) })
+                        }
+                        className="input"
+                      />
+                      <p className="form-field__hint">
+                        达到上限后会强制模型给出阶段性总结，不会停在半句话；填 <span className="mono">0</span> 表示不限制。建议 16–32。
+                      </p>
                     </div>
 
                     <h3 className="set-section__title">执行安全</h3>
@@ -538,6 +676,15 @@ export default function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
           </button>
         </footer>
       </div>
-    </div>
+      </div>
+
+      <AiModelCatalogDialog
+        open={catalogOpen}
+        candidates={catalogCandidates}
+        selected={[...modelRows.filter(Boolean)]}
+        onClose={() => setCatalogOpen(false)}
+        onConfirm={handleCatalogConfirm}
+      />
+    </>
   )
 }

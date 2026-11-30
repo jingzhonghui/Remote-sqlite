@@ -24,6 +24,7 @@ import {
   Table2,
   BarChart3,
   Zap,
+  Cpu,
 } from 'lucide-react'
 import { useAIStore } from '../stores/useAIStore'
 import { useAppStore } from '../stores/useAppStore'
@@ -97,7 +98,7 @@ export default function AIAssistantPanel({ isOpen: _isOpen, onClose }: AIAssista
     void loadSessionFromMain()
   }, [isPopout])
 
-  const { messages, streamState, isGenerating, pendingConfirmation, currentSessionId } = useAIStore()
+  const { messages, streamState, isGenerating, stoppedReason, pendingConfirmation, currentSessionId } = useAIStore()
 
   // 弹出到独立窗口 / 还原
   const handlePopout = useCallback(async () => {
@@ -125,6 +126,16 @@ export default function AIAssistantPanel({ isOpen: _isOpen, onClose }: AIAssista
   } = useAIStore()
 
   const { activeConnectionId, currentDatabase, getActiveConnection } = useAppStore()
+  const aiConfig = useAppStore((state) => state.aiConfig)
+  const setAIConfig = useAppStore((state) => state.setAIConfig)
+
+  // 对话窗口的模型候选 = 清单 ∪ 当前模型（清单为空时当前模型就是唯一选项）
+  const modelOptions = (() => {
+    const list = (Array.isArray(aiConfig.models) ? aiConfig.models : []).filter(Boolean)
+    return aiConfig.model && !list.includes(aiConfig.model)
+      ? [aiConfig.model, ...list]
+      : list
+  })()
 
   // 自动滚动到底部
   useEffect(() => {
@@ -148,8 +159,9 @@ export default function AIAssistantPanel({ isOpen: _isOpen, onClose }: AIAssista
   }, [activeConnectionId, currentDatabase, getActiveConnection])
 
   // 发送消息
-  const handleSend = async () => {
-    if (!input.trim() || isGenerating) return
+  const handleSend = async (override?: string) => {
+    const raw = (override ?? input).trim()
+    if (!raw || isGenerating) return
 
     const context = getDatabaseContext()
     if (!context) {
@@ -157,7 +169,7 @@ export default function AIAssistantPanel({ isOpen: _isOpen, onClose }: AIAssista
       return
     }
 
-    const userContent = input.trim()
+    const userContent = raw
     setInput('')
 
     // 确保有会话（必须在添加消息之前创建，否则 createSession 会重置消息列表）
@@ -425,6 +437,25 @@ export default function AIAssistantPanel({ isOpen: _isOpen, onClose }: AIAssista
         )}
       </div>
 
+      {/* 熔断后的一键续跑 */}
+      {stoppedReason && !isGenerating && (
+        <div className="ai-continue">
+          <span className="ai-continue__text">
+            {stoppedReason === 'loop_detected'
+              ? '检测到重复的工具调用，已先给出阶段性结论。'
+              : '已达到工具调用轮数上限，已先给出阶段性结论。'}
+          </span>
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={() => void handleSend('继续分析，接着上面的结果继续。')}
+            disabled={!hasDatabase}
+          >
+            继续分析
+          </button>
+        </div>
+      )}
+
       {/* 输入区 */}
       <div className="ai-compose">
         <div className="ai-compose__box">
@@ -448,7 +479,24 @@ export default function AIAssistantPanel({ isOpen: _isOpen, onClose }: AIAssista
             {isGenerating ? <Loader2 size={13} className="spin" /> : <Send size={13} />}
           </button>
         </div>
-        <p className="ai-compose__hint mono">Enter 发送 · Shift+Enter 换行</p>
+        <div className="ai-compose__bar">
+          <label className="ai-model-pick" title="切换 AI 模型">
+            <Cpu size={11} />
+            <select
+              value={aiConfig.model}
+              onChange={(e) => setAIConfig({ model: e.target.value })}
+              disabled={isGenerating || modelOptions.length === 0}
+              aria-label="切换 AI 模型"
+            >
+              {modelOptions.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="ai-compose__hint mono">Enter 发送 · Shift+Enter 换行</p>
+        </div>
       </div>
 
       {pendingConfirmation && (

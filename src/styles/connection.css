@@ -56,7 +56,7 @@
 
 .src-group__label {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--fg-dim);
@@ -64,7 +64,7 @@
 
 .src-group__count {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--fg-muted);
   padding: 0 5px;
   border-radius: 999px;
@@ -149,7 +149,7 @@
 
 .src__meta {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--fg-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -159,13 +159,13 @@
 
 .src__tables {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--fg-dim);
   flex: none;
 }
 
 .src__badge {
-  font-size: 10px;
+  font-size: var(--fs-10);
   line-height: 1;
   padding: 3px 6px;
   border-radius: var(--r-xs);
@@ -446,7 +446,7 @@
 }
 
 .dt-metric__label {
-  font-size: 10px;
+  font-size: var(--fs-10);
   letter-spacing: 0.06em;
   color: var(--fg-dim);
   text-transform: uppercase;
@@ -542,7 +542,7 @@
 
 .dt-section__count {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--fg-muted);
   padding: 1px 6px;
   border-radius: 999px;
@@ -597,7 +597,7 @@
 
 .dt-table__c {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--fg-dim);
   flex: none;
 }
@@ -626,7 +626,7 @@
 }
 
 .tunnel__cap {
-  font-size: 10px;
+  font-size: var(--fs-10);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--fg-dim);
@@ -668,7 +668,7 @@
 
 .tunnel__proto {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--fg-dim);
 }
 
@@ -789,6 +789,24 @@
 
 .conn-type[data-active='true'] .conn-type__icon {
   color: var(--accent);
+}
+
+/* 编辑模式：连接类型不可切换 */
+.conn-type:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.conn-type[data-active='true']:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.conn-new__type-hint {
+  margin: 4px 2px 0;
+  font-size: var(--fs-11);
+  line-height: 1.5;
+  color: var(--fg-dim);
 }
 
 .conn-type__text {

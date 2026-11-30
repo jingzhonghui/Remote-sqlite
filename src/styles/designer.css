@@ -186,7 +186,7 @@
 
 .ds-block__count {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--fg-dim);
   padding: 0 5px;
   border-radius: 3px;

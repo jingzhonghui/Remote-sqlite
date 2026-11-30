@@ -78,6 +78,9 @@ function createApi() {
     ai: {
       getConfig: () => call('ai_get_config'),
       setConfig: (config: any) => call('ai_set_config', { config }),
+      /** 拉取模型列表（GET {baseUrl}/models），apiKey 为空时后端回退已存 Key */
+      fetchModels: (params: { baseUrl: string; apiKey?: string }) =>
+        call('ai_fetch_models', { params }),
 
       /**
        * 发起流式对话。

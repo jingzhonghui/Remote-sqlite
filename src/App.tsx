@@ -14,6 +14,7 @@ function App() {
   const [popoutMode, setPopoutMode] = useState(false)
   const theme = useAppStore((state) => state.theme)
   const fontSize = useAppStore((state) => state.fontSize)
+  const setFontSize = useAppStore((state) => state.setFontSize)
   const initAIConfig = useAppStore((state) => state.initAIConfig)
   const navigateTarget = useAppStore((state) => state.navigateTarget)
   const consumeNavigate = useAppStore((state) => state.consumeNavigate)
@@ -34,10 +35,15 @@ function App() {
     root.setAttribute('data-theme', theme)
   }, [theme])
 
-  // 应用字体大小到 html 元素（rem 单位的基准）
+  // 应用界面字号：根字号用于继承文本，--fs-scale 用于缩放所有 --fs-* 令牌
   useEffect(() => {
-    document.documentElement.style.fontSize = `${fontSize}px`
-  }, [fontSize])
+    const size = Math.min(20, Math.max(12, Math.round(fontSize)))
+    const root = document.documentElement
+    root.style.fontSize = `${size}px`
+    root.style.setProperty('--fs-scale', String(size / 14))
+    // 归一化历史值（旧版本允许 10–24），避免界面与设置项显示不一致
+    if (size !== fontSize) setFontSize(size)
+  }, [fontSize, setFontSize])
 
   // 加载 AI 配置
   useEffect(() => {

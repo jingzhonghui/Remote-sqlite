@@ -32,17 +32,32 @@ const AUTH_OPTIONS: Array<{ value: SSHConfig['authType']; label: string }> = [
 interface NewConnectionDialogProps {
   open: boolean
   onClose: () => void
+  /** create 新建（默认）；edit 编辑已有记录 */
+  mode?: 'create' | 'edit'
+  /** 编辑模式下的原始记录，仅 mode='edit' 时使用 */
+  initialRecord?: ConnectionRecord | null
   /**
-   * 保存成功后回调。existed=true 表示该本地文件已有同名记录，未新建。
+   * 新建保存成功后回调。existed=true 表示该本地文件已有同名记录，未新建。
    */
-  onSaved: (record: ConnectionRecord, existed: boolean) => void
+  onSaved?: (record: ConnectionRecord, existed: boolean) => void
+  /** 编辑模式保存成功后回调 */
+  onUpdated?: (record: ConnectionRecord) => void
 }
 
 /**
- * 新建连接：左侧选连接类型，右侧填对应信息。
+ * 新建 / 编辑连接：左侧选连接类型，右侧填对应信息。
  * 一条记录 = 一个库：本地选 .db 文件，远程填服务器信息 + 远端 .db 路径。
+ * 编辑模式复用同一表单，但禁止切换连接类型，且记录 id 保持不变。
  */
-export default function NewConnectionDialog({ open, onClose, onSaved }: NewConnectionDialogProps) {
+export default function NewConnectionDialog({
+  open,
+  onClose,
+  mode = 'create',
+  initialRecord = null,
+  onSaved,
+  onUpdated,
+}: NewConnectionDialogProps) {
+  const isEdit = mode === 'edit' && initialRecord !== null
   const [kind, setKind] = useState<Kind>('local')
   const [name, setName] = useState('')
   const [localPath, setLocalPath] = useState('')
@@ -56,15 +71,24 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
 
   useEffect(() => {
     if (!open) return
-    setKind('local')
-    setName('')
-    setLocalPath('')
-    setSsh({ ...EMPTY_SSH })
-    setDbPath('')
+    if (mode === 'edit' && initialRecord) {
+      // 编辑：按记录预填，避免残留上一条记录的数据
+      setKind(initialRecord.kind)
+      setName(initialRecord.name)
+      setLocalPath(initialRecord.path ?? '')
+      setSsh(initialRecord.ssh ? { ...initialRecord.ssh } : { ...EMPTY_SSH })
+      setDbPath(initialRecord.dbPath ?? '')
+    } else {
+      setKind('local')
+      setName('')
+      setLocalPath('')
+      setSsh({ ...EMPTY_SSH })
+      setDbPath('')
+    }
     setBusy(null)
     setError('')
     setNotice('')
-  }, [open])
+  }, [open, mode, initialRecord])
 
   useEffect(() => {
     if (!open) return
@@ -78,6 +102,7 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
   if (!open) return null
 
   const switchKind = (next: Kind) => {
+    if (isEdit) return
     setKind(next)
     setError('')
     setNotice('')
@@ -126,6 +151,57 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
     const store = useAppStore.getState()
     const trimmedName = name.trim()
 
+    // ---------------- 编辑：原地更新记录，id / createdAt 不变 ----------------
+    if (mode === 'edit' && initialRecord) {
+      if (initialRecord.kind === 'local') {
+        if (!localPath.trim()) {
+          setError('请选择 SQLite 文件')
+          return
+        }
+        if (!trimmedName) {
+          setError('请填写连接名称')
+          return
+        }
+        const path = localPath.trim()
+        const dup = store.connectionRecords.find(
+          (r) => r.id !== initialRecord.id && r.kind === 'local' && r.path === path,
+        )
+        if (dup) {
+          setError(`已存在指向该文件的连接「${dup.name}」`)
+          return
+        }
+        const next: ConnectionRecord = { ...initialRecord, name: trimmedName, path }
+        store.updateConnectionRecord(initialRecord.id, { name: next.name, path: next.path })
+        onUpdated?.(next)
+        onClose()
+        return
+      }
+
+      const message = validateSsh()
+      if (message) {
+        setError(message)
+        return
+      }
+      setBusy('save')
+      const config: SSHConfig = { ...ssh, id: initialRecord.id, name: trimmedName }
+      const next: ConnectionRecord = {
+        ...initialRecord,
+        name: trimmedName,
+        ssh: config,
+        dbPath: dbPath.trim() || undefined,
+      }
+      store.updateConnectionRecord(initialRecord.id, {
+        name: next.name,
+        ssh: next.ssh,
+        dbPath: next.dbPath,
+      })
+      setBusy(null)
+      onUpdated?.(next)
+      onClose()
+      return
+    }
+
+    // ---------------- 新建 ----------------
     if (kind === 'local') {
       if (!localPath.trim()) {
         setError('请选择 SQLite 文件')
@@ -139,7 +215,7 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
         (r) => r.kind === 'local' && r.path === localPath.trim(),
       )
       if (existed) {
-        onSaved(existed, true)
+        onSaved?.(existed, true)
         onClose()
         return
       }
@@ -151,7 +227,7 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
         createdAt: Date.now(),
       }
       store.addConnectionRecord(record)
-      onSaved(record, false)
+      onSaved?.(record, false)
       onClose()
       return
     }
@@ -174,7 +250,7 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
     }
     store.addConnectionRecord(record)
     setBusy(null)
-    onSaved(record, false)
+    onSaved?.(record, false)
     onClose()
   }
 
@@ -193,7 +269,7 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
         data-testid="new-connection"
       >
         <div className="modal__head">
-          <h2 className="modal__title">新建连接</h2>
+          <h2 className="modal__title">{isEdit ? '编辑连接' : '新建连接'}</h2>
           <button type="button" className="btn btn--ghost btn--sm" onClick={onClose} title="关闭" disabled={disabled}>
             <X size={15} strokeWidth={1.6} />
           </button>
@@ -208,6 +284,8 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
               data-active={kind === 'local'}
               data-testid="pick-local"
               onClick={() => switchKind('local')}
+              disabled={isEdit}
+              title={isEdit ? '连接类型不可更改' : undefined}
             >
               <span className="conn-type__icon">
                 <HardDrive size={17} strokeWidth={1.6} />
@@ -224,6 +302,8 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
               data-active={kind === 'ssh'}
               data-testid="pick-ssh"
               onClick={() => switchKind('ssh')}
+              disabled={isEdit}
+              title={isEdit ? '连接类型不可更改' : undefined}
             >
               <span className="conn-type__icon">
                 <Server size={17} strokeWidth={1.6} />
@@ -233,6 +313,7 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
                 <span className="conn-type__desc">服务器上的 .db 文件</span>
               </span>
             </button>
+            {isEdit && <p className="conn-new__type-hint">连接类型不可更改</p>}
           </aside>
 
           {/* 右：按类型切换的表单 */}
@@ -442,7 +523,7 @@ export default function NewConnectionDialog({ open, onClose, onSaved }: NewConne
             data-testid={kind === 'local' ? 'save-local-record' : 'save-ssh-record'}
           >
             {busy === 'save' && <Loader2 size={13} className="spin" />}
-            保存
+            {isEdit ? '保存修改' : '保存'}
           </button>
         </div>
       </div>

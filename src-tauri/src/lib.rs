@@ -66,6 +66,7 @@ pub fn run() {
             // AI
             commands::ai_get_config,
             commands::ai_set_config,
+            commands::ai_fetch_models,
             commands::ai_chat_stream,
             commands::ai_abort_stream,
             commands::ai_confirm,

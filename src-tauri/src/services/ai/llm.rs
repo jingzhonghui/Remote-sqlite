@@ -83,12 +83,30 @@ pub struct Delta {
 pub type ToolCallDelta = (usize, Option<String>, Option<String>, Option<String>);
 
 pub struct ChatClient {
-    http: reqwest::Client,
+    pub(super) http: reqwest::Client,
     pub base_url: String,
     pub api_key: String,
     pub model: String,
     pub temperature: f32,
     pub max_tokens: i64,
+    pub api_format: ApiFormat,
+}
+
+/// 接口格式（协议）：决定请求走 `/chat/completions` 还是 `/responses`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiFormat {
+    ChatCompletions,
+    Responses,
+}
+
+impl ApiFormat {
+    pub fn normalize(value: &str) -> Self {
+        if value.trim().eq_ignore_ascii_case("openai-responses") {
+            Self::Responses
+        } else {
+            Self::ChatCompletions
+        }
+    }
 }
 
 impl ChatClient {
@@ -98,9 +116,11 @@ impl ChatClient {
             .clone()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
-        // 允许用户填 `https://host/v1/` 或 `https://host/v1/chat/completions`
+        // 允许用户填 `https://host/v1/`、`/v1/chat/completions` 或 `/v1/responses`
         let mut base = base.trim_end_matches('/').to_string();
         if let Some(stripped) = base.strip_suffix("/chat/completions") {
+            base = stripped.to_string();
+        } else if let Some(stripped) = base.strip_suffix("/responses") {
             base = stripped.to_string();
         }
         let http = reqwest::Client::builder()
@@ -116,14 +136,18 @@ impl ChatClient {
             model: cfg.model.clone(),
             temperature: cfg.temperature,
             max_tokens: cfg.max_tokens,
+            api_format: ApiFormat::normalize(&cfg.api_format),
         }
     }
 
     fn endpoint(&self) -> String {
-        format!("{}/chat/completions", self.base_url)
+        match self.api_format {
+            ApiFormat::ChatCompletions => format!("{}/chat/completions", self.base_url),
+            ApiFormat::Responses => format!("{}/responses", self.base_url),
+        }
     }
 
-    fn body(&self, messages: &[ChatMsg], tools: Option<&Value>, stream: bool) -> Value {
+    fn chat_body(&self, messages: &[ChatMsg], tools: Option<&Value>, stream: bool) -> Value {
         let mut body = json!({
             "model": self.model,
             "messages": messages,
@@ -142,13 +166,20 @@ impl ChatClient {
         body
     }
 
-    /// 一次性（非流式）调用，返回完整 assistant 消息
+    /// 一次性（非流式）调用，返回完整 assistant 文本
     pub async fn complete(&self, messages: &[ChatMsg]) -> AppResult<String> {
+        match self.api_format {
+            ApiFormat::ChatCompletions => self.complete_chat(messages).await,
+            ApiFormat::Responses => self.complete_responses(messages).await,
+        }
+    }
+
+    async fn complete_chat(&self, messages: &[ChatMsg]) -> AppResult<String> {
         let resp = self
             .http
             .post(self.endpoint())
             .bearer_auth(&self.api_key)
-            .json(&self.body(messages, None, false))
+            .json(&self.chat_body(messages, None, false))
             .send()
             .await
             .map_err(|e| AppError::msg(format!("请求 AI 服务失败: {e}")))?;
@@ -177,6 +208,28 @@ impl ChatClient {
         messages: &[ChatMsg],
         tools: Option<&Value>,
         cancel: Option<Arc<AtomicBool>>,
+        on_delta: F,
+    ) -> AppResult<Option<String>>
+    where
+        F: FnMut(Delta),
+    {
+        match self.api_format {
+            ApiFormat::ChatCompletions => {
+                self.stream_chat_completions(messages, tools, cancel, on_delta)
+                    .await
+            }
+            ApiFormat::Responses => {
+                self.stream_responses(messages, tools, cancel, on_delta)
+                    .await
+            }
+        }
+    }
+
+    async fn stream_chat_completions<F>(
+        &self,
+        messages: &[ChatMsg],
+        tools: Option<&Value>,
+        cancel: Option<Arc<AtomicBool>>,
         mut on_delta: F,
     ) -> AppResult<Option<String>>
     where
@@ -186,7 +239,7 @@ impl ChatClient {
             .http
             .post(self.endpoint())
             .bearer_auth(&self.api_key)
-            .json(&self.body(messages, tools, true))
+            .json(&self.chat_body(messages, tools, true))
             .send()
             .await
             .map_err(|e| AppError::msg(format!("请求 AI 服务失败: {e}")))?;
@@ -196,7 +249,7 @@ impl ChatClient {
             let text = resp.text().await.unwrap_or_default();
             // 某些服务端不认 stream_options，去掉后重试一次（仅针对 400）
             if status.as_u16() == 400 && text.contains("stream_options") {
-                let mut body = self.body(messages, tools, true);
+                let mut body = self.chat_body(messages, tools, true);
                 if let Some(o) = body.as_object_mut() {
                     o.remove("stream_options");
                 }
@@ -406,7 +459,7 @@ impl ToolCallAccumulator {
     }
 }
 
-fn truncate(s: &str, n: usize) -> String {
+pub(super) fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
     } else {

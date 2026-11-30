@@ -211,7 +211,7 @@ export const useAppStore = create<AppState>()(
     (set, get) => ({
       // Initial state
       theme: 'dark',
-      fontSize: 14,
+      fontSize: 16,
       connectionRecords: [],
       connectionPool: { connections: [LOCAL_PSEUDO_CONNECTION], activeConnectionId: LOCAL_CONNECTION_ID },
       activeConnectionId: LOCAL_CONNECTION_ID,
@@ -459,7 +459,7 @@ export const useAppStore = create<AppState>()(
       // Actions - 字体大小
       setFontSize: (size) =>
         set(() => ({
-          fontSize: size,
+          fontSize: Math.min(20, Math.max(12, Math.round(size))),
         })),
       
       // Actions - AI 配置
@@ -531,8 +531,16 @@ export const useAppStore = create<AppState>()(
     }),
     {
       name: 'remote-sqlite-storage',
-      version: 1,
-      migrate: (persisted) => migrateLegacyState(persisted),
+      version: 2,
+      migrate: (persisted, version) => {
+        let state: any = migrateLegacyState(persisted)
+        // v2：默认界面字号 14 → 16。旧的 14 即老默认值，一并迁移；
+        // 其他显式选择过的值保持不变。
+        if (version < 2 && state?.fontSize === 14) {
+          state = { ...state, fontSize: 16 }
+        }
+        return state
+      },
       partialize: (state) => ({
         theme: state.theme,
         fontSize: state.fontSize,

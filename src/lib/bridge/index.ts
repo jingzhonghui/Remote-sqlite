@@ -44,6 +44,14 @@ function createApi() {
       listConnections: () => call('ssh_list_connections'),
       listDirectory: (connectionId: string, dirPath: string) =>
         call('ssh_list_directory', { connectionId, dirPath }),
+      /** 检测远程 sqlite3 是否存在、版本是否 ≥ 3.33.0、能否自动安装 */
+      checkSqlite: (connectionId: string) =>
+        call<import('../../types/sqliteEnv').SqliteEnvStatus>('ssh_check_sqlite', { connectionId }),
+      /** 在远程自动安装 sqlite3（仅 root 或免密 sudo） */
+      installSqlite: (connectionId: string) =>
+        call<import('../../types/sqliteEnv').SqliteInstallResult>('ssh_install_sqlite', {
+          connectionId,
+        }),
     },
 
     sqlite: {

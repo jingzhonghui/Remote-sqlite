@@ -11,10 +11,12 @@ import FileBrowser from '../components/FileBrowser'
 import ContextMenu from '../components/ContextMenu'
 import EmptyState from '../components/EmptyState'
 import NewConnectionDialog from '../components/NewConnectionDialog'
+import SqliteSetupDialog from '../components/SqliteSetupDialog'
 import { connectSsh } from '../lib/connectSsh'
 import { basename } from '../utils/path'
 import { LOCAL_CONNECTION_ID } from '../types'
 import type { DesignerTab, ConnectionRecord, DatabaseInfo } from '../types'
+import type { SqliteEnvStatus, SqliteSetupState } from '../types/sqliteEnv'
 import '../styles/connection.css'
 import '../styles/database.css'
 
@@ -210,6 +212,11 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
     setNotice({ tone, text })
     window.setTimeout(() => setNotice(null), 2400)
   }
+
+  // 远程 SQLite 环境弹窗（自动安装中 / 无权限需手动安装 / 安装失败）
+  const [sqliteSetup, setSqliteSetup] = useState<SqliteSetupState | null>(null)
+  // 上次连接时 SQLite 环境不可用的连接；再次打开记录时强制重连并复检
+  const sqliteBlockedRef = useRef<Set<string>>(new Set())
 
   const activeStop = stops.find(s => s.isCurrent) ?? null
   const activeTab = tabs.find(t => t.id === activeTabId) ?? null
@@ -603,11 +610,57 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
 
   // ------------------------------ 添加连接 ------------------------------
 
+  /**
+   * 远程 sqlite3 不满足要求时自动安装（仅 root / 免密 sudo）。
+   * 无权限时弹窗给出手动命令；安装失败时弹窗展示日志。
+   * 返回 true 表示环境已可用，可以继续打开数据库。
+   */
+  const ensureSqliteReady = async (
+    connectionId: string,
+    recordName: string,
+    status: SqliteEnvStatus
+  ): Promise<boolean> => {
+    if (status.versionOk) return true
+
+    if (!status.canInstall) {
+      setSqliteSetup({ phase: 'manual', recordName, status })
+      return false
+    }
+
+    setSqliteSetup({ phase: 'installing', recordName, status })
+    try {
+      const result = await window.electronAPI.ssh.installSqlite(connectionId)
+      if (result.success) {
+        setSqliteSetup(null)
+        const version = result.status.version ? ` ${result.status.version}` : ''
+        flash('ok', `已安装 SQLite${version}，正在打开数据库`)
+        return true
+      }
+      setSqliteSetup({
+        phase: 'failed',
+        recordName,
+        status: result.status,
+        message: result.message,
+        log: result.log,
+      })
+      return false
+    } catch (error) {
+      setSqliteSetup({
+        phase: 'failed',
+        recordName,
+        status,
+        message: error instanceof Error ? error.message : '自动安装失败',
+      })
+      return false
+    }
+  }
+
   /** 打开本地 SQLite 文件并切换过去 */
   const ensureRecordConnection = async (record: ConnectionRecord): Promise<string | null> => {
     if (record.kind === 'local') return LOCAL_CONNECTION_ID
     const live = liveForRecord(record)
-    if (live) return live.id
+    // 上次环境不可用：不复用旧会话，重新连接并复检（连接池里已有则原地覆盖）
+    if (live && !sqliteBlockedRef.current.has(live.id)) return live.id
     if (!record.ssh) {
       flash('error', '连接信息不完整，请删除后重新添加')
       return null
@@ -619,7 +672,17 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       flash('error', outcome.message)
       return null
     }
-    return outcome.connectionId || record.id
+    const connectionId = outcome.connectionId || record.id
+    // 远程查询依赖 sqlite3 -json（≥ 3.33.0）：缺失或版本过低时先自动安装
+    if (outcome.sqlite && !outcome.sqlite.versionOk) {
+      const ready = await ensureSqliteReady(connectionId, record.name, outcome.sqlite)
+      if (!ready) {
+        sqliteBlockedRef.current.add(connectionId)
+        return null
+      }
+    }
+    sqliteBlockedRef.current.delete(connectionId)
+    return connectionId
   }
 
   /** 双击记录：本地直接打开；远程先连接，没配库路径则弹出选库 */
@@ -1704,6 +1767,8 @@ export default function DatabasePage({ onNavigateToDesigner }: { onNavigateToDes
       </main>
 
       {notice && <div className={`toast ${notice.tone === 'error' ? 'toast--error' : 'toast--ok'}`}>{notice.text}</div>}
+
+      <SqliteSetupDialog state={sqliteSetup} onClose={() => setSqliteSetup(null)} />
 
       {showOpenDbModal && (
         <div className="modal" style={{ zIndex: FILE_BROWSER_Z - 1 }} onClick={() => setShowOpenDbModal(false)}>

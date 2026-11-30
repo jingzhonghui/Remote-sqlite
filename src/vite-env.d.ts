@@ -20,6 +20,8 @@ interface Window {
         }>
         message?: string
       }>
+      checkSqlite: (connectionId: string) => Promise<import('./types/sqliteEnv').SqliteEnvStatus>
+      installSqlite: (connectionId: string) => Promise<import('./types/sqliteEnv').SqliteInstallResult>
     }
     sqlite: {
       execute: (connectionId: string, dbPath: string, sql: string) => Promise<{ success: boolean; affectedRows?: number; message?: string }>

@@ -18,6 +18,7 @@ use crate::error::AppResult;
 use crate::services::ai::agent::{ConfirmAnswer, PendingConfirm};
 use crate::services::ai::types::{ChatSession, DatabaseContext, StreamEvent};
 use crate::services::ssh::{DirListing, SshConfig};
+use crate::services::sqlite_env::{self, SqliteEnvStatus, SqliteInstallResult};
 use crate::state::{ActiveStream, AppState};
 
 // ---------------------------------------------------------------------------
@@ -99,6 +100,24 @@ pub async fn ssh_list_directory(
     dir_path: String,
 ) -> AppResult<DirListing> {
     state.ssh.list_directory(&connection_id, &dir_path).await
+}
+
+/// 检测远程 sqlite3 是否存在、版本是否满足 `-json`（≥ 3.33.0）以及能否自动安装
+#[tauri::command]
+pub async fn ssh_check_sqlite(
+    state: tauri::State<'_, AppState>,
+    connection_id: String,
+) -> AppResult<SqliteEnvStatus> {
+    sqlite_env::detect(&state.ssh, &connection_id).await
+}
+
+/// 在远程自动安装 sqlite3（仅 root 或免密 sudo）
+#[tauri::command]
+pub async fn ssh_install_sqlite(
+    state: tauri::State<'_, AppState>,
+    connection_id: String,
+) -> AppResult<SqliteInstallResult> {
+    sqlite_env::install(&state.ssh, &connection_id).await
 }
 
 // ---------------------------------------------------------------------------

@@ -53,6 +53,8 @@ pub fn run() {
             commands::ssh_disconnect,
             commands::ssh_list_connections,
             commands::ssh_list_directory,
+            commands::ssh_check_sqlite,
+            commands::ssh_install_sqlite,
             // SQLite
             commands::sqlite_execute,
             commands::sqlite_query,

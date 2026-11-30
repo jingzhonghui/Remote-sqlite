@@ -1,5 +1,6 @@
 import { useAppStore } from '../stores/useAppStore'
 import type { SSHConfig } from '../types'
+import type { SqliteEnvStatus } from '../types/sqliteEnv'
 
 export interface ConnectOutcome {
   success: boolean
@@ -7,6 +8,11 @@ export interface ConnectOutcome {
   connectionId?: string
   /** 连接成功后恢复的数据库数量 */
   restored?: number
+  /**
+   * 远程 SQLite 环境检测结果（本地连接没有该字段）。
+   * 检测失败不影响连接本身，仅表示无法确认环境是否可用。
+   */
+  sqlite?: SqliteEnvStatus
 }
 
 /**
@@ -40,6 +46,28 @@ export async function connectSsh(config: SSHConfig): Promise<ConnectOutcome> {
     })
     store.setActiveConnectionId(connectionId)
 
+    // 检测远程 sqlite3：查询依赖 `sqlite3 -json`（≥ 3.33.0）。
+    // 检测本身失败（如临时通道错误）不阻断连接，交给后续查询自然报错。
+    let sqlite: SqliteEnvStatus | undefined
+    try {
+      sqlite = await window.electronAPI.ssh.checkSqlite(connectionId)
+    } catch {
+      sqlite = undefined
+    }
+
+    // 环境不可用时不再尝试恢复库，避免一串无意义的失败请求；
+    // 前端会在自动安装成功后重新打开数据库。
+    if (sqlite && !sqlite.versionOk) {
+      return {
+        success: true,
+        message: sqlite.installed
+          ? `已连接，但服务器 sqlite3 版本过低（${sqlite.version ?? '未知'}，需 ≥ ${sqlite.versionRequired}）`
+          : '已连接，但服务器未安装 sqlite3',
+        connectionId,
+        sqlite,
+      }
+    }
+
     // 恢复该连接上次打开的数据库
     const savedDbs = useAppStore.getState().databases.filter((db) => db.connectionId === connectionId)
     let restored = 0
@@ -59,6 +87,7 @@ export async function connectSsh(config: SSHConfig): Promise<ConnectOutcome> {
       message: restored > 0 ? `已连接，恢复了 ${restored} 个数据库` : '已连接',
       connectionId,
       restored,
+      sqlite,
     }
   } catch (error) {
     return {

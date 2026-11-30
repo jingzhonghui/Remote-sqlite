@@ -135,6 +135,14 @@ React → window.electronAPI.sqlite.query() → bridge → invoke('sqlite_query'
 - `PRAGMA` / `EXPLAIN` / 写操作原样执行，返回 `paged=false`
 - `page_size` 合法范围 1–1000
 
+### 远程 SQLite3 环境检测与自动安装
+
+- 远程查询依赖 `sqlite3 -batch -json`，`-json` 输出模式自 **SQLite 3.33.0** 起提供，因此「已安装」不够，必须 `version >= 3.33.0`
+- 检测在 SSH 连接成功后由前端调用 `ssh_check_sqlite` 完成（`src-tauri/src/services/sqlite_env.rs`），不阻断连接
+- 缺失或版本过低时，前端自动调用 `ssh_install_sqlite`：仅支持 root 或**免密 sudo**（`sudo -n`），否则弹窗给出手动安装命令
+- 包管理器按 `apt-get / dnf / yum / microdnf / apk / zypper / pacman / brew / pkg` 顺序识别；apt 遇到包索引缺失时会自动 `apt-get update` 后重试一次
+- 旧发行版（CentOS 7、Ubuntu 20.04）系统源里的版本仍可能低于 3.33.0，此时只能提示用户升级系统或手动安装新版
+
 ### AI 助手
 
 - Rust 侧直连 OpenAI 兼容 API（`reqwest` + rustls），自建 ReAct 循环
